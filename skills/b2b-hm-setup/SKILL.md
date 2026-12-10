@@ -5,12 +5,12 @@ description: Publica el primer B2B Handshake Manifest (B2B-HM/0.1) de una empres
 
 # B2B-HM Nivel 1 — Setup en 5 minutos
 
-Guía una entrevista corta y deja dos artefactos listos: el borrador `b2b-handshake.json` y la página pública del canal de contacto. La llave privada la genera **el emisor en su terminal**: nunca la pidas, la recibas por chat ni la escribas en archivos del repo.
+Guía una entrevista corta y deja dos artefactos listos: el borrador `b2b-handshake.draft.json` (`status: "draft"`, sin firma ni hash, jamás publicable) y la página pública del canal de contacto. La llave privada la genera **el emisor en su terminal**: nunca la pidas, la recibas por chat ni la escribas en archivos del repo.
 
 ## Principios operativos
 
 - Pregunta de a una tanda corta (máx. 4 preguntas por mensaje) y confirma antes de avanzar.
-- Si un dato no existe aún, márcalo `[CONFIRMAR]` en el borrador — `sign.js` y `validate.js` rechazan placeholders a propósito: un borrador jamás se presenta como firmado.
+- Si un dato no existe aún, márcalo `[CONFIRMAR]` en el borrador — `validate.js --draft` lo reporta como warning de pre-vuelo, pero `validate.js` estricto lo rechaza (`DRAFT_PLACEHOLDER`) y `sign.js --approve` no firma contenido con placeholders: un borrador jamás se presenta como firmado.
 - Toda URL de evidencia debe ser `https://` real y verificable. Si el emisor no tiene una página para una capacidad, pídele crearla o enlazar donde sí se pueda comprobar; no inventes enlaces.
 
 ## Entrevista (10 preguntas, ~5 min)
@@ -30,9 +30,9 @@ Guía una entrevista corta y deja dos artefactos listos: el borrador `b2b-handsh
 
 1. Parte desde `examples/baitolab.json` o desde `schema/b2b-handshake.schema.json` como plantilla.
 2. `governance` siempre `{ capability_lock_days: 30, relisting_cooldown_days: 180 }` — son constantes del protocolo, no negociables por emisor.
-3. `published_at`/`expires_at`: instante actual con zona explícita y `expires_at` = exactamente +90 días. Al firmar de verdad se fijan estas fechas; en borrador pueden quedar las de la plantilla.
-4. Deja en `trust` placeholders explícitos (`public_key`, `manifest_hash`, `signature` con texto `[GENERADO…]`, `previous_hash: null`, `peer_attestations: []`) hasta el paso de firma.
-5. Auto-chequeo rápido con el humano: lee en voz alta capacidades, needs y SLA devueltos; corrige antes de seguir.
+3. `status: "draft"` desde el primer archivo (`b2b-handshake.draft.json`). `published_at`/`expires_at` pueden quedar `null` o con los valores de la plantilla: los relojes de 30d/90d/180d no corren en draft y al firmar se fijan de verdad.
+4. Deja en `trust` los valores pre-firma en `null` (`public_key`, `manifest_hash`, `signature`), con `previous_hash: null` y `peer_attestations: []`, hasta el paso de firma.
+5. Auto-chequeo rápido con el humano: lee en voz alta capacidades, needs y SLA devueltos; corrige antes de seguir. Valida el borrador con `node tools/validate.js b2b-handshake.draft.json --draft` (warnings de pre-vuelo: placeholders, `standards` vacío, proofs a la raíz) y muéstrale el impacto con `node tools/sign.js b2b-handshake.draft.json --dry-run` antes de cualquier firma.
 
 ## Página `/b2b` (canal humano)
 
@@ -57,10 +57,15 @@ El emisor pega aquí **solo la línea pública del TXT** para que la contrastes.
 ## Firma y publicación
 
 ```bash
-node tools/sign.js borrador.json --key ~/.b2b-hm/keys/<dominio>.private.pem \
-  --out b2b-handshake.json --history-dir .well-known/b2b-history
+# Pre-vuelo (sin llave, sin escribir nada): revisa el resumen con el humano
+node tools/sign.js b2b-handshake.draft.json --dry-run
+# Solo tras su confirmación explícita:
+node tools/sign.js b2b-handshake.draft.json --key ~/.b2b-hm/keys/<dominio>.private.pem \
+  --approve --out b2b-handshake.json --history-dir .well-known/b2b-history
 node tools/validate.js b2b-handshake.json --dns
 ```
+
+Sin `--approve`, `sign.js` sobre un draft aborta mostrando el pre-vuelo y no firma nada. Al promover sin `--out`, la publicación queda en el hermano `b2b-handshake.json` y la fuente `.draft.json` intacta para seguir iterando.
 
 Si el DNS aún no propaga, valida sin `--dns`, deja la publicación en pausa y revalida al propagar. Publica los tres archivos de SPEC §6 (`b2b-handshake.json`, `b2b-changelog.json`, `b2b-history/<hash>.json`) y verifica con un fetch real que responden 200 JSON.
 
@@ -68,7 +73,8 @@ Si el DNS aún no propaga, valida sin `--dns`, deja la publicación en pausa y r
 
 | Síntoma | Causa probable / acción |
 |---|---|
-| `DRAFT_PLACEHOLDER` | Quedan `[CONFIRMAR]`/`[GENERADO…]`: completa datos o genera la llave; no lo «arregles» a mano. |
+| `DRAFT_NOT_PUBLISHED` | Validaste en estricto un archivo `status: "draft"`: es un borrador, no publicable. Valídalo con `--draft`, revísalo con `sign --dry-run` y fírmalo solo con `--approve` confirmado. |
+| `DRAFT_PLACEHOLDER` | Quedan `[CONFIRMAR]`/`[GENERADO…]` de contenido: completa los datos; no lo «arregles» a mano firmando. En `--draft` es solo warning hasta resolverlo. |
 | `PROOF_NOT_HTTPS` | Proof sin `https://` o URL no verificable: pide la URL real. |
 | `CAPABILITIES_MAX` | Más de 5: quédense con las 5 principales; el resto puede ir a la página web, no al manifiesto. |
 | `TTL_NOT_90D` | `expires_at` mal calculado: exactamente +90 días desde `published_at`. |
@@ -77,4 +83,4 @@ Si el DNS aún no propaga, valida sin `--dns`, deja la publicación en pausa y r
 
 ## Entregable de la sesión
 
-Borrador/manifiesto JSON completo, página `/b2b` especificada o publicada, TXT DNS cargado (o instrucción exacta pendiente) y validación `--dns` en verde. La llave privada queda en custodia del emisor: en tu resumen final menciona solo su ruta local, nunca su contenido.
+Borrador `draft` completo validado con `--draft` (o manifiesto `published` firmado tras `--approve` confirmado), pre-vuelo `--dry-run` revisado con el humano, página `/b2b` especificada o publicada, TXT DNS cargado (o instrucción exacta pendiente) y validación `--dns` en verde. La llave privada queda en custodia del emisor: en tu resumen final menciona solo su ruta local, nunca su contenido.

@@ -17,6 +17,7 @@ export const MANIFEST_TTL_DAYS = 90;
 export const MAX_RESPONSE_SLA_HOURS = 72;
 export const SIGN_DOMAIN_PREFIX = 'b2b-hm-v0.1:';
 export const NEED_STATUSES = ['open', 'exploratory', 'paused', 'closed'];
+export const MANIFEST_STATUSES = ['draft', 'published'];
 export const MAX_STANDARDS_ENTRIES = 10;
 export const STANDARD_CATEGORIES = ['accessibility', 'security', 'privacy', 'inclusion', 'sustainability', 'open_source'];
 export const STANDARD_VERIFICATIONS = ['automated_web', 'public_record'];
@@ -95,10 +96,15 @@ export function verifyManifestHashHex(hashHex, publicKeyB64Url, signatureB64Url)
   }
 }
 
-/** Devuelve un manifiesto nuevo con public_key, manifest_hash y signature ya aplicados. */
+/**
+ * Devuelve un manifiesto nuevo con public_key, manifest_hash y signature ya aplicados.
+ * Firmar es publicar: el resultado siempre queda con status "published" (SPEC §2.1),
+ * así un draft promovido por sign --approve entra sellado como published.
+ */
 export function applySignature(manifest, { privateKeyPem, previousHash } = {}) {
   if (!isPlainObject(manifest)) throw new TypeError('applySignature: el manifiesto debe ser un objeto');
   const next = clone(manifest);
+  next.status = 'published';
   next.trust = isPlainObject(next.trust) ? next.trust : {};
   if (previousHash !== undefined) next.trust.previous_hash = previousHash;
   next.trust.public_key = `ed25519:${publicKeyB64UrlFromPrivatePem(privateKeyPem)}`;
@@ -124,6 +130,128 @@ export function findPlaceholders(value, path = '$', out = []) {
     for (const [k, v] of Object.entries(value)) findPlaceholders(v, `${path}.${k}`, out);
   }
   return out;
+}
+
+/**
+ * Proofs que apuntan a la raíz del propio dominio (`https://<dominio>/`): evidencia
+ * genérica, no específica de la capacidad. En draft es solo un warning de pre-vuelo.
+ */
+export function findGenericRootProofs(manifest) {
+  const out = [];
+  const domain = typeof manifest?.identity?.domain === 'string' ? manifest.identity.domain.toLowerCase() : null;
+  if (!domain || !Array.isArray(manifest.capabilities)) return out;
+  manifest.capabilities.forEach((cap) => {
+    if (!isPlainObject(cap) || !Array.isArray(cap.proofs)) return;
+    for (const proof of cap.proofs) {
+      let url = null;
+      try { url = new URL(proof?.url); } catch { url = null; }
+      if (url && url.hostname.toLowerCase() === domain && (url.pathname === '/' || url.pathname === '')) {
+        out.push({ capability_id: cap.id ?? null, url: proof.url });
+      }
+    }
+  });
+  return out;
+}
+
+/**
+ * Resumen estructurado de pre-vuelo (sign --dry-run / aborto sin --approve):
+ * identidad, SLA, canal, impacto de lock 30d / cooldown 180d contra la versión
+ * previa (si se entregó), needs, standards y bloqueos pendientes (placeholders).
+ */
+export function summarizePreflight(manifest, previous = null) {
+  const m = isPlainObject(manifest) ? manifest : {};
+  const prev = isPlainObject(previous) ? previous : null;
+  const placeholders = findPlaceholders(m).filter((p) => !p.path.startsWith('$.trust.'));
+  const blockers = placeholders.map((p) => ({
+    code: 'DRAFT_PLACEHOLDER',
+    message: `placeholder sin confirmar en ${p.path}: "${p.value}" (resolver antes de --approve)`,
+  }));
+  if (!MANIFEST_STATUSES.includes(m.status)) {
+    blockers.push({
+      code: 'STATUS_INVALID',
+      message: `status debe ser "draft" o "published", recibido: ${JSON.stringify(m.status ?? null)}`,
+    });
+  }
+  const capabilityIds = Array.isArray(m.capabilities)
+    ? m.capabilities.filter(isPlainObject).map((c) => c.id).filter((id) => typeof id === 'string')
+    : [];
+  const previousIds = prev && Array.isArray(prev.capabilities)
+    ? prev.capabilities.filter(isPlainObject).map((c) => c.id).filter((id) => typeof id === 'string')
+    : [];
+  const standards = Array.isArray(m.standards) ? m.standards : null;
+  return {
+    status: m.status ?? null,
+    identity: {
+      name: m.identity?.name ?? null,
+      legal_name: m.identity?.legal_name ?? null,
+      domain: m.identity?.domain ?? null,
+    },
+    slaHours: m.contact_policy?.response_sla_hours ?? null,
+    contactChannel: {
+      path: m.contact_channel?.path ?? null,
+      closePath: m.contact_channel?.close_path ?? null,
+    },
+    capabilities: capabilityIds,
+    added: prev ? capabilityIds.filter((id) => !previousIds.includes(id)) : [...capabilityIds],
+    removed: prev ? previousIds.filter((id) => !capabilityIds.includes(id)) : [],
+    hasPrevious: prev !== null,
+    needs: Array.isArray(m.needs)
+      ? m.needs.filter(isPlainObject).map((n) => ({ id: n.id ?? null, status: n.status ?? null, title: n.title ?? null }))
+      : [],
+    standards: {
+      count: standards ? standards.length : 0,
+      codes: standards ? standards.filter(isPlainObject).map((s) => s.code).filter((c) => typeof c === 'string') : [],
+      empty: !standards || standards.length === 0,
+    },
+    genericRootProofs: findGenericRootProofs(m),
+    blockers,
+  };
+}
+
+/** Texto legible del resumen de pre-vuelo para CLI (sign --dry-run / sin --approve). */
+export function formatPreflightSummary(summary) {
+  const s = summary;
+  const line = (label, value) => `  ${label}: ${value}`;
+  const lines = [
+    `Pre-vuelo B2B-HM — status: ${JSON.stringify(s.status)} (revisión, sin firmar ni publicar)`,
+    line('Identidad', `${s.identity.name ?? '?'} (${s.identity.legal_name ?? '?'}) — ${s.identity.domain ?? '?'}`),
+    line('SLA de respuesta', s.slaHours === null ? '?' : `${s.slaHours}h hábiles`),
+    line('Canal de contacto', `${s.contactChannel.path ?? '?'}${s.contactChannel.closePath ? ` (cierre: ${s.contactChannel.closePath})` : ''}`),
+    line(`Capacidades (${s.capabilities.length})`, s.capabilities.join(', ') || '(ninguna)'),
+    line(
+      'Entran al lock de 30d (nuevas)',
+      s.hasPrevious
+        ? (s.added.join(', ') || '(ninguna nueva vs. versión previa)')
+        : `${s.added.join(', ') || '(ninguna)'} (primera publicación: todas entran al lock)`,
+    ),
+    line(
+      'Entran al cooldown de 180d (retiradas)',
+      s.hasPrevious ? (s.removed.join(', ') || '(ninguna retirada vs. versión previa)') : '(sin versión previa contra qué comparar)',
+    ),
+    line(
+      `Needs (${s.needs.length})`,
+      s.needs.map((n) => `${n.id}=${n.status}`).join(', ') || '(sin needs declaradas)',
+    ),
+    line(
+      'Standards',
+      s.standards.empty
+        ? '⚠ vacío/ausente — recomendado declarar al menos un estándar verificable (SPEC §5.6)'
+        : `${s.standards.count}: ${s.standards.codes.join(', ')}`,
+    ),
+  ];
+  if (s.genericRootProofs.length > 0) {
+    lines.push(line(
+      'Proofs genéricos a la raíz',
+      s.genericRootProofs.map((p) => `${p.capability_id ?? '?'} → ${p.url}`).join('; '),
+    ));
+  }
+  lines.push(line(
+    'Bloqueos pendientes',
+    s.blockers.length > 0
+      ? `\n${s.blockers.map((b) => `    - [${b.code}] ${b.message}`).join('\n')}`
+      : 'ninguno',
+  ));
+  return lines.join('\n');
 }
 
 export function isValidYmd(s) {
@@ -156,8 +284,11 @@ const wholeDaysBetween = (fromMs, toMs) => Math.floor((toMs - fromMs) / DAY_MS);
 
 /**
  * Valida un manifiesto contra las reglas duras de B2B-HM/0.1 (SPEC §5).
- * options: { at?: Date|number|string, previous?: manifiesto, history?: snapshot[], dnsTxt?: string }
+ * options: { at?: Date|number|string, previous?: manifiesto, history?: snapshot[], dnsTxt?: string, draft?: boolean }
  * history: snapshots con removed_capabilities: [{ id, removed_at }] para el cooldown de 180d.
+ * draft: true valida un borrador de trabajo (SPEC §2.1): exige status "draft", omite
+ * firma/hash/TTL/lock/cooldown/DNS y degrada placeholders, standards ausente y proofs
+ * genéricos a warnings informativos no bloqueantes.
  */
 export function validateManifest(manifest, options = {}) {
   const errors = [];
@@ -171,8 +302,27 @@ export function validateManifest(manifest, options = {}) {
     return { valid: false, errors: [{ code: 'NOT_OBJECT', message: 'el manifiesto debe ser un objeto JSON' }], warnings };
   }
 
-  for (const p of findPlaceholders(manifest)) {
-    err('DRAFT_PLACEHOLDER', `placeholder sin confirmar en ${p.path}: "${p.value}" (un borrador no es firmable ni publicable)`);
+  const draft = options.draft === true;
+  if (draft) {
+    if (manifest.status !== 'draft') {
+      err('DRAFT_EXPECTED', `validate --draft exige status "draft", recibido: ${JSON.stringify(manifest.status ?? null)} (para un manifiesto publicado valida sin --draft)`);
+    }
+    for (const p of findPlaceholders(manifest)) {
+      warnings.push({ code: 'DRAFT_PLACEHOLDER', message: `placeholder en borrador ${p.path}: "${p.value}" (no bloquea en draft; debe resolverse antes de sign --approve)` });
+    }
+    if (!Array.isArray(manifest.standards) || manifest.standards.length === 0) {
+      warnings.push({ code: 'STANDARDS_MISSING', message: 'standards ausente o vacío en el borrador (recomendado: declarar al menos un estándar verificable antes de publicar, SPEC §5.6)' });
+    }
+    for (const p of findGenericRootProofs(manifest)) {
+      warnings.push({ code: 'ROOT_PROOF_GENERIC', message: `proof genérico a la raíz del dominio en capacidad "${p.capability_id}": ${p.url} (prefiere una URL específica por capacidad)` });
+    }
+  } else {
+    if (manifest.status !== 'published') {
+      err('DRAFT_NOT_PUBLISHED', `status debe ser "published" para validar como manifiesto público, recibido: ${JSON.stringify(manifest.status ?? null)} (un borrador draft no se publica en /.well-known/; valídalo con --draft)`);
+    }
+    for (const p of findPlaceholders(manifest)) {
+      err('DRAFT_PLACEHOLDER', `placeholder sin confirmar en ${p.path}: "${p.value}" (un borrador no es firmable ni publicable)`);
+    }
   }
 
   if (manifest.protocol !== PROTOCOL) err('UNSUPPORTED_PROTOCOL', `protocol debe ser "${PROTOCOL}", recibido: ${JSON.stringify(manifest.protocol)}`);
@@ -196,9 +346,11 @@ export function validateManifest(manifest, options = {}) {
 
   const publishedMs = parseDateTimeWithTz(manifest.published_at);
   const expiresMs = parseDateTimeWithTz(manifest.expires_at);
-  if (Number.isNaN(publishedMs)) err('PUBLISHED_AT_INVALID', 'published_at debe ser ISO-8601 con zona explícita');
-  if (Number.isNaN(expiresMs)) err('EXPIRES_AT_INVALID', 'expires_at debe ser ISO-8601 con zona explícita');
-  if (!Number.isNaN(publishedMs) && !Number.isNaN(expiresMs)) {
+  // En draft los relojes están inactivos (SPEC §2.1): published_at/expires_at pueden
+  // ser null o de plantilla; no se exigen ni se comparan. sign --approve los fija.
+  if (!draft && Number.isNaN(publishedMs)) err('PUBLISHED_AT_INVALID', 'published_at debe ser ISO-8601 con zona explícita');
+  if (!draft && Number.isNaN(expiresMs)) err('EXPIRES_AT_INVALID', 'expires_at debe ser ISO-8601 con zona explícita');
+  if (!draft && !Number.isNaN(publishedMs) && !Number.isNaN(expiresMs)) {
     if (expiresMs - publishedMs !== MANIFEST_TTL_DAYS * DAY_MS) {
       err('TTL_NOT_90D', `expires_at debe ser exactamente published_at + ${MANIFEST_TTL_DAYS}d (TTL trimestral)`);
     }
@@ -237,7 +389,7 @@ export function validateManifest(manifest, options = {}) {
       }
       if (!isValidYmd(cap.published_since)) {
         err('CAPABILITY_DATE_INVALID', `${at}.published_since debe ser fecha YYYY-MM-DD válida`);
-      } else if (typeof manifest.published_at === 'string' && cap.published_since > manifest.published_at.slice(0, 10)) {
+      } else if (!draft && typeof manifest.published_at === 'string' && cap.published_since > manifest.published_at.slice(0, 10)) {
         err('CAPABILITY_SINCE_FUTURE', `${at}.published_since (${cap.published_since}) es posterior a published_at`);
       }
     });
@@ -326,36 +478,42 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const trust = isPlainObject(manifest.trust) ? manifest.trust : {};
-  if (domainOk && trust.dns_verification_host !== `_b2b-hm.${identity.domain}`) {
-    err('DNS_HOST_MISMATCH', `trust.dns_verification_host debe ser "_b2b-hm.${identity.domain}"`);
-  }
-  const pubB64 = typeof trust.public_key === 'string' && ED25519_RE.test(trust.public_key)
-    ? trust.public_key.slice('ed25519:'.length) : null;
-  if (!pubB64) err('PUBLIC_KEY_FORMAT', 'trust.public_key debe tener formato ed25519:<base64url SPKI DER>');
-  else {
-    try { parsePublicKeyB64Url(pubB64); } catch { err('PUBLIC_KEY_INVALID', 'trust.public_key no es una llave pública Ed25519 válida'); }
-  }
-  const hashOk = typeof trust.manifest_hash === 'string' && SHA256_RE.test(trust.manifest_hash);
-  if (!hashOk) err('MANIFEST_HASH_FORMAT', 'trust.manifest_hash debe tener formato sha256:<64 hex>');
-  if (!(trust.previous_hash === null || (typeof trust.previous_hash === 'string' && SHA256_RE.test(trust.previous_hash)))) {
-    err('PREVIOUS_HASH_FORMAT', 'trust.previous_hash debe ser null o sha256:<64 hex>');
-  }
-  const sigB64 = typeof trust.signature === 'string' && ED25519_RE.test(trust.signature)
-    ? trust.signature.slice('ed25519:'.length) : null;
-  if (!sigB64) err('SIGNATURE_FORMAT', 'trust.signature debe tener formato ed25519:<base64url>');
+  // En draft, trust.manifest_hash / trust.signature / trust.public_key pueden ser null
+  // (sin firma ni hash sellado todavía, SPEC §2.1): se omite toda la verificación
+  // criptográfica y de formatos de trust. En published se exige todo, como siempre.
+  let pubB64 = null;
+  if (!draft) {
+    if (domainOk && trust.dns_verification_host !== `_b2b-hm.${identity.domain}`) {
+      err('DNS_HOST_MISMATCH', `trust.dns_verification_host debe ser "_b2b-hm.${identity.domain}"`);
+    }
+    pubB64 = typeof trust.public_key === 'string' && ED25519_RE.test(trust.public_key)
+      ? trust.public_key.slice('ed25519:'.length) : null;
+    if (!pubB64) err('PUBLIC_KEY_FORMAT', 'trust.public_key debe tener formato ed25519:<base64url SPKI DER>');
+    else {
+      try { parsePublicKeyB64Url(pubB64); } catch { err('PUBLIC_KEY_INVALID', 'trust.public_key no es una llave pública Ed25519 válida'); }
+    }
+    const hashOk = typeof trust.manifest_hash === 'string' && SHA256_RE.test(trust.manifest_hash);
+    if (!hashOk) err('MANIFEST_HASH_FORMAT', 'trust.manifest_hash debe tener formato sha256:<64 hex>');
+    if (!(trust.previous_hash === null || (typeof trust.previous_hash === 'string' && SHA256_RE.test(trust.previous_hash)))) {
+      err('PREVIOUS_HASH_FORMAT', 'trust.previous_hash debe ser null o sha256:<64 hex>');
+    }
+    const sigB64 = typeof trust.signature === 'string' && ED25519_RE.test(trust.signature)
+      ? trust.signature.slice('ed25519:'.length) : null;
+    if (!sigB64) err('SIGNATURE_FORMAT', 'trust.signature debe tener formato ed25519:<base64url>');
 
-  const recomputed = computeManifestHash(manifest);
-  if (hashOk && trust.manifest_hash !== `sha256:${recomputed}`) {
-    err('HASH_MISMATCH', 'trust.manifest_hash no coincide con el SHA-256 canónico del contenido');
-  }
-  if (pubB64 && sigB64 && !verifyManifestHashHex(recomputed, pubB64, sigB64)) {
-    err('SIGNATURE_INVALID', 'trust.signature no verifica contra trust.public_key sobre el manifest_hash');
+    const recomputed = computeManifestHash(manifest);
+    if (hashOk && trust.manifest_hash !== `sha256:${recomputed}`) {
+      err('HASH_MISMATCH', 'trust.manifest_hash no coincide con el SHA-256 canónico del contenido');
+    }
+    if (pubB64 && sigB64 && !verifyManifestHashHex(recomputed, pubB64, sigB64)) {
+      err('SIGNATURE_INVALID', 'trust.signature no verifica contra trust.public_key sobre el manifest_hash');
+    }
   }
   if (!Array.isArray(trust.peer_attestations)) err('PEER_ATTESTATIONS', 'trust.peer_attestations debe ser un arreglo (vacío si aún no tienes atestaciones)');
 
   // Lock de 30d: contra el manifiesto previo no se puede retirar ni alterar una capacidad antes de tiempo.
   const previous = isPlainObject(options.previous) ? options.previous : null;
-  if (previous) {
+  if (!draft && previous) {
     const prevHash = previous.trust?.manifest_hash;
     if (typeof prevHash === 'string' && trust.previous_hash !== prevHash) {
       err('PREVIOUS_HASH_MISMATCH', 'trust.previous_hash no encadena con el manifest_hash del manifiesto previo entregado');
@@ -393,7 +551,7 @@ export function validateManifest(manifest, options = {}) {
   if (previous && Array.isArray(previous.removed_capabilities)) {
     for (const r of previous.removed_capabilities) if (isPlainObject(r) && typeof r.id === 'string') removals.push(r);
   }
-  if (capabilities && removals.length > 0) {
+  if (!draft && capabilities && removals.length > 0) {
     for (const cap of capabilities) {
       if (!isPlainObject(cap) || !isValidYmd(cap.published_since)) continue;
       for (const r of removals) {
@@ -409,7 +567,7 @@ export function validateManifest(manifest, options = {}) {
     }
   }
 
-  if (typeof options.dnsTxt === 'string' && options.dnsTxt.length > 0) {
+  if (!draft && typeof options.dnsTxt === 'string' && options.dnsTxt.length > 0) {
     const fields = {};
     for (const seg of options.dnsTxt.split(';')) {
       const [k, ...rest] = seg.split('=');

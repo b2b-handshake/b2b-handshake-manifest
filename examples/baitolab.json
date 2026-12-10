@@ -1,5 +1,6 @@
 {
   "protocol": "B2B-HM/0.1",
+  "status": "draft",
   "version": "1.0.0",
   "published_at": "2026-12-10T17:35:00-03:00",
   "expires_at": "2027-03-10T17:35:00-03:00",
@@ -118,10 +119,10 @@
   },
   "trust": {
     "dns_verification_host": "_b2b-hm.baitolab.cl",
-    "public_key": "ed25519:[GENERADO_POR_PICKLE]",
-    "manifest_hash": "sha256:[GENERADO_POR_PICKLE]",
+    "public_key": null,
+    "manifest_hash": null,
     "previous_hash": null,
-    "signature": "ed25519:[GENERADO_POR_PICKLE]",
+    "signature": null,
     "peer_attestations": []
   }
 }

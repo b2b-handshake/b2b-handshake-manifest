@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // B2B-HM/0.1 — valida un manifiesto contra las reglas duras (SPEC §5) y,
 // opcionalmente, contra el TXT DNS _b2b-hm.<dominio> y el historial local.
+// Modo estricto (default): exige status "published". Con --draft valida un
+// borrador de trabajo (SPEC §2.1): sin firma/hash/TTL, con warnings de pre-vuelo.
 import { readFileSync } from 'node:fs';
 import { resolveTxt } from 'node:dns/promises';
 import { validateManifest } from './lib/core.js';
@@ -8,6 +10,10 @@ import { validateManifest } from './lib/core.js';
 function usage() {
   console.error(`Uso: node tools/validate.js <manifiesto.json> [opciones]
 
+  --draft      valida un borrador (status "draft"): estructura, tope de 5 capacidades,
+               SLA <=72h y URLs HTTPS; omite firma/hash/expiración y emite warnings
+               de pre-vuelo (placeholders, standards vacío, proofs a la raíz).
+               En este modo --dns/--previous/--history no aplican (relojes inactivos).
   --previous   manifiesto firmado anterior (cadena previous_hash + lock 30d)
   --history    archivo JSON de historial con removed_capabilities (cooldown 180d)
   --dns        consulta el TXT _b2b-hm.<dominio> y lo compara con trust.public_key
@@ -19,7 +25,7 @@ Exit codes: 0 válido · 1 inválido (reglas duras) · 2 error de uso/lectura`);
 
 const args = process.argv.slice(2);
 let input = null;
-const opts = { previous: null, history: null, dns: false, at: undefined, json: false };
+const opts = { previous: null, history: null, dns: false, at: undefined, json: false, draft: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   const next = () => {
@@ -30,6 +36,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--previous') opts.previous = next();
   else if (a === '--history') opts.history = next();
   else if (a === '--at') opts.at = next();
+  else if (a === '--draft') opts.draft = true;
   else if (a === '--dns') opts.dns = true;
   else if (a === '--json') opts.json = true;
   else if (a.startsWith('--')) { console.error(`flag desconocido: ${a}`); usage(); process.exit(2); }
@@ -61,7 +68,7 @@ if (opts.history) {
 
 let dnsTxt;
 let dnsError = null;
-if (opts.dns) {
+if (opts.dns && !opts.draft) {
   const host = manifest?.trust?.dns_verification_host ?? `_b2b-hm.${manifest?.identity?.domain ?? ''}`;
   try {
     const records = await resolveTxt(host);
@@ -73,6 +80,7 @@ if (opts.dns) {
 }
 
 const result = validateManifest(manifest, {
+  ...(opts.draft ? { draft: true } : {}),
   ...(opts.at !== undefined ? { at: opts.at } : {}),
   ...(previous ? { previous } : {}),
   history,
@@ -85,10 +93,15 @@ if (opts.json) {
   console.log(JSON.stringify({
     valid: result.valid,
     file: input,
+    mode: opts.draft ? 'draft' : 'published',
+    status: manifest?.status ?? null,
     manifest_hash: manifest?.trust?.manifest_hash ?? null,
     errors: result.errors,
     warnings: result.warnings,
   }, null, 2));
+} else if (result.valid && opts.draft) {
+  console.log(`✓ válido como borrador (draft, no publicable): ${input}`);
+  for (const w of result.warnings) console.log(`  ⚠ [${w.code}] ${w.message}`);
 } else if (result.valid) {
   console.log(`✓ válido (B2B-HM/0.1): ${manifest.trust.manifest_hash}`);
   for (const w of result.warnings) console.log(`  ⚠ [${w.code}] ${w.message}`);

@@ -34,6 +34,7 @@ El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus n
 | Campo | Semántica |
 |---|---|
 | `protocol` | Constante `B2B-HM/0.1`. |
+| `status` | Modo del documento: `"draft"` (borrador de trabajo, no publicable) o `"published"` (firmado y publicable). Ver §2.1. |
 | `version` | Semver `X.Y.Z` del manifiesto del emisor (no del protocolo). Debe incrementarse en cada publicación. |
 | `published_at` / `expires_at` | Instantes ISO-8601 **con zona explícita**. `expires_at − published_at = 90d` exactos (§5). |
 | `identity` | `name`, `legal_name`, `domain` (hostname), `summary`, `location`, `timezone` (IANA), `languages[]`, `service_scope[]`. |
@@ -49,7 +50,14 @@ El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus n
 | `governance` | Constantes del protocolo: `capability_lock_days: 30`, `relisting_cooldown_days: 180`. |
 | `trust` | Ver §3. |
 
-Un manifiesto con *placeholders* de borrador (textos como `[CONFIRMAR]` o `[GENERADO…]`) es **inválido por diseño**: ningún verificador debe aceptarlo. Esos marcadores existen solo en borradores locales no publicados. Al firmar, `sign.js` se niega si quedan placeholders de **contenido** fuera de `trust` (son datos por confirmar por el emisor); los placeholders de `trust.public_key`/`manifest_hash`/`signature` son los valores pre-firma esperados y la herramienta los reemplaza al firmar.
+Un manifiesto con *placeholders* de borrador (textos como `[CONFIRMAR]` o `[GENERADO…]`) es **inválido como manifiesto público**: ningún verificador debe aceptarlo en modo estricto (`DRAFT_PLACEHOLDER`). Esos marcadores existen solo en borradores locales (`status: "draft"`), donde `validate.js --draft` los degrada a *warnings* informativos. Al promover con `sign --approve`, la herramienta se niega si quedan placeholders de **contenido** fuera de `trust` (son datos por confirmar por el emisor); los placeholders de `trust.public_key`/`manifest_hash`/`signature` son los valores pre-firma esperados y la herramienta los reemplaza al firmar.
+
+### 2.1 Dos modos: `draft` → `published`
+
+Todo manifiesto lleva el campo raíz requerido `status`, con dos valores:
+
+- **`draft` — borrador de trabajo:** archivo local/interno (p. ej. `b2b-handshake.draft.json`), **sin firma ni hash sellado** (`trust.manifest_hash` y `trust.signature` pueden ser `null`; `trust.public_key` también, antes de `keygen.js`). Los relojes están **inactivos**: no rigen TTL/expiración ni lock/cooldown, y `published_at`/`expires_at` pueden ser `null` o valores de plantilla. **Nunca debe publicarse en `/.well-known/b2b-handshake.json`.** Se valida con `tools/validate.js --draft`, que exige la estructura del schema, el tope de 5 capacidades, SLA ≤ 72h y URLs HTTPS en `proofs`/`standards`, y emite *warnings* no bloqueantes por placeholders `[CONFIRMAR]`, `standards` ausente/vacío o `proofs` genéricos a la raíz del dominio.
+- **`published` — manifiesto público:** archivo final **firmado** (Ed25519), con `published_at`, `expires_at` (= `published_at` + 90d), `manifest_hash` SHA-256 y la cadena `previous_hash`. Es el único modo aceptable en `/.well-known/` y el único que `validate.js` acepta en modo estricto: cualquier otro `status` se rechaza de inmediato con `DRAFT_NOT_PUBLISHED`. La promoción se hace explícita con `tools/sign.js --approve`; antes de aprobar, `sign.js --dry-run` muestra el pre-vuelo de impacto (identidad, SLA, canal, capacidades que entran al lock de 30d, retiros que entran al cooldown de 180d contra la versión previa, `needs`, `standards` y bloqueos pendientes) sin firmar ni escribir archivos.
 
 ## 3. Criptografía
 
@@ -115,6 +123,8 @@ Los snapshots del historial local de operación pueden incluir un campo extra **
 
 Un manifiesto es válido solo si cumple **todas** estas reglas. Los códigos corresponden a los errores de `tools/validate.js`.
 
+- **R0 — Estado:** en modo estricto, `status` debe ser `"published"`; un `"draft"` (o su ausencia) se rechaza con `DRAFT_NOT_PUBLISHED` y jamás se publica (§2.1). La validación de borradores es un modo aparte (`validate.js --draft`), con warnings informativos en vez de errores por placeholders, `standards` ausente o proofs a la raíz, y sin verificación de firma, hash, TTL, lock, cooldown ni DNS.
+
 ### 5.1 Capacidades
 
 - **R1 — Tope:** entre 1 y 5 capacidades. (`CAPABILITIES_MAX`, `CAPABILITIES_EMPTY`)
@@ -158,6 +168,7 @@ https://<dominio>/.well-known/b2b-changelog.json
 https://<dominio>/.well-known/b2b-history/<hash-hex>.json
 ```
 
+- Solo se publica un manifiesto `status: "published"` ya firmado (salida de `sign.js --approve`); un `draft` nunca llega a `/.well-known/` (§2.1), y un verificador que descargue un `/.well-known/b2b-handshake.json` con `status: "draft"` lo descarta como `DRAFT_NOT_PUBLISHED`.
 - El manifiesto vigente se sirve como `application/json`.
 - Los snapshots de historial son inmutables: un hash dado nunca cambia de contenido.
 - La página declarada en `contact_channel.path` (p. ej. `/b2b`) explica la oferta y la política en lenguaje humano; el manifiesto es su versión legible por máquinas. El formulario y su anti-spam son responsabilidad de cada sitio, fuera del alcance de este protocolo.
@@ -167,10 +178,11 @@ https://<dominio>/.well-known/b2b-history/<hash-hex>.json
 | Herramienta | Uso |
 |---|---|
 | `node tools/keygen.js <dominio> [--out-dir <dir>] [--force]` | Genera el par Ed25519 (privada 0600, fuera del repo) e imprime host y valor del TXT DNS. |
-| `node tools/sign.js <manifiesto.json> --key <privada.pem> [--previous <prev.json>] [--out <salida>] [--history-dir <dir>] [--at <ISO>]` | Fija `public_key`, refresca `published_at`/`expires_at` (+90d) al instante de firma (default: ahora; `--at` solo para tests determinísticos y valida contra ese instante), encadena `previous_hash`, calcula hash y firma. Falla cerrado ante placeholders o reglas duras incumplidas. Con `--history-dir` guarda snapshot y actualiza el changelog hermano (con eventos de capacidad agregada/retirada). |
-| `node tools/validate.js <manifiesto.json> [--previous <prev.json>] [--history <historial.json>] [--dns] [--at <ISO>] [--json]` | Valida estructura y reglas duras; `--dns` contrasta el TXT; `--at` fija el instante de validación (tests/re-firmas). |
+| `node tools/sign.js <manifiesto.json> --key <privada.pem> [--previous <prev.json>] [--out <salida>] [--history-dir <dir>] [--at <ISO>] [--approve]` | Fija `public_key`, refresca `published_at`/`expires_at` (+90d) al instante de firma (default: ahora; `--at` solo para tests determinísticos y valida contra ese instante), encadena `previous_hash`, calcula hash y firma, dejando el resultado en `status: "published"`. Falla cerrado ante placeholders o reglas duras incumplidas. Si la entrada es `draft`, exige `--approve` (promoción explícita); sin él muestra el pre-vuelo y no firma nada, y al promover sin `--out` escribe el hermano `b2b-handshake.json` dejando intacta la fuente draft. Con `--history-dir` guarda snapshot y actualiza el changelog hermano (con eventos de capacidad agregada/retirada). |
+| `node tools/sign.js <manifiesto.json> --dry-run [--previous <prev.json>]` | Pre-vuelo sin firmar ni escribir (no requiere `--key`): identidad, SLA, canal `/b2b`, capacidades que entran al lock de 30d y retiros que entran al cooldown de 180d contra `--previous`, estado de `needs`, bloque `standards` (alerta si está vacío) y bloqueos pendientes. |
+| `node tools/validate.js <manifiesto.json> [--previous <prev.json>] [--history <historial.json>] [--dns] [--at <ISO>] [--json] [--draft]` | Valida estructura y reglas duras en modo estricto (exige `status: "published"`; un draft se rechaza con `DRAFT_NOT_PUBLISHED`); `--dns` contrasta el TXT; `--at` fija el instante de validación (tests/re-firmas). Con `--draft` valida un borrador `status: "draft"` sin exigir firma/hash/expiración, con warnings de pre-vuelo (§2.1). |
 
-Códigos de salida: `0` válido · `1` inválido · `2` error de uso/lectura.
+Códigos de salida: `0` válido (o pre-vuelo mostrado, en `sign --dry-run`) · `1` inválido · `2` error de uso/lectura.
 
 ## 8. Rotación de llave
 
@@ -192,7 +204,7 @@ Códigos de salida: `0` válido · `1` inválido · `2` error de uso/lectura.
 
 Las skills del repo definen el comportamiento esperado de agentes de IA frente al protocolo:
 
-- Nivel 1 — [`skills/b2b-hm-setup/SKILL.md`](skills/b2b-hm-setup/SKILL.md): entrevista breve → borrador de manifiesto + página `/b2b`, con la generación de llaves siempre en la terminal del emisor.
+- Nivel 1 — [`skills/b2b-hm-setup/SKILL.md`](skills/b2b-hm-setup/SKILL.md): entrevista breve → borrador `draft` validado con `validate --draft` y revisado con `sign --dry-run` → manifiesto + página `/b2b`, con la generación de llaves siempre en la terminal del emisor y la firma solo tras `--approve` explícito.
 - Nivel 2 — [`skills/b2b-hm-agent-ops/SKILL.md`](skills/b2b-hm-agent-ops/SKILL.md): operación continua (re-firmas, cooldowns, Radar Local de pares) sin tocar jamás la llave privada.
 
 ## 11. Atestaciones de pares (`peer_attestations`)

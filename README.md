@@ -47,12 +47,16 @@ node tools/keygen.js tu-empresa.com --out-dir ~/.b2b-hm/keys
 # 2. Crea el TXT que imprime el comando en tu DNS:
 #    Host: _b2b-hm.tu-empresa.com   Valor: v=b2b-hm0.1; k=ed25519; p=<llave pública>
 
-# 3. Completa tu manifiesto (examples/baitolab.json es un caso real de referencia)
-#    y fírmalo:
-node tools/sign.js tu-manifiesto.json --key ~/.b2b-hm/keys/tu-empresa.com.private.pem
+# 3. Completa tu manifiesto como borrador (status: "draft"; examples/baitolab.json
+#    es un caso real de referencia), valídalo y revisa el pre-vuelo de impacto:
+node tools/validate.js tu-manifiesto.draft.json --draft
+node tools/sign.js tu-manifiesto.draft.json --dry-run
 
-# 4. Valida contra tu DNS y publica en /.well-known/
-node tools/validate.js tu-manifiesto.json --dns
+# 4. Con tu confirmación explícita, promuévelo y fírmalo (draft → published):
+node tools/sign.js tu-manifiesto.draft.json --key ~/.b2b-hm/keys/tu-empresa.com.private.pem --approve
+
+# 5. Valida contra tu DNS y publica el resultado firmado en /.well-known/
+node tools/validate.js b2b-handshake.json --dns
 ```
 
 ### Nivel 2 — Operación con agentes
@@ -74,7 +78,7 @@ b2b-handshake-manifest/
 │   ├── sign.js                     # Firma, encadena previous_hash y guarda snapshot
 │   └── validate.js                 # Validador de reglas duras (+ DNS opcional)
 ├── examples/
-│   └── baitolab.json               # Caso cero: manifiesto de referencia (entrada de firma)
+│   └── baitolab.json               # Caso cero: borrador draft de referencia (entrada de firma)
 └── skills/
     ├── b2b-hm-setup/SKILL.md       # Nivel 1: entrevista de 5 min → manifiesto + /b2b
     └── b2b-hm-agent-ops/SKILL.md   # Nivel 2: operación, SLAs, cooldowns y Radar Local
@@ -88,7 +92,7 @@ b2b-handshake-manifest/
 
 ## Caso cero
 
-`examples/baitolab.json` es el primer manifiesto real: el de [Baitolab](https://baitolab.cl), implementación de referencia del protocolo. Su versión firmada vive en `dist/.well-known/` (manifiesto vigente, `b2b-changelog.json` e historial por hash); la publicación en el dominio y la carga del TXT DNS `_b2b-hm` completan el caso cero.
+`examples/baitolab.json` es el primer manifiesto real: el de [Baitolab](https://baitolab.cl), implementación de referencia del protocolo. Hoy vive como borrador `status: "draft"` (sin firma ni hash, relojes inactivos): se valida con `validate --draft`, se revisa con `sign --dry-run` y solo se sella con `sign --approve` tras la revisión final del emisor. Recién entonces su versión firmada se genera en `dist/.well-known/` (manifiesto vigente, `b2b-changelog.json` e historial por hash) para publicarla en el dominio, junto con la carga del TXT DNS `_b2b-hm`.
 
 ## Licencia
 

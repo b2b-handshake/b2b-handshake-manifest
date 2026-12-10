@@ -2,11 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:b2b-hm:schema:0.1",
   "title": "B2B Handshake Manifest (B2B-HM/0.1)",
-  "description": "Manifiesto público firmado con el que una empresa declara qué ofrece, qué busca y bajo qué reglas acepta contacto B2B. Las reglas semánticas (TTL 90d, lock 30d, cooldown 180d, SLA <=72h) las exige tools/validate.js además de este esquema.",
+  "description": "Manifiesto público firmado con el que una empresa declara qué ofrece, qué busca y bajo qué reglas acepta contacto B2B. status es \"draft\" (borrador local, sin firma, no publicable) o \"published\" (firmado y publicable en /.well-known/). Las reglas semánticas (TTL 90d, lock 30d, cooldown 180d, SLA <=72h) las exige tools/validate.js además de este esquema.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "protocol",
+    "status",
     "version",
     "published_at",
     "expires_at",
@@ -20,9 +21,10 @@
   ],
   "properties": {
     "protocol": { "const": "B2B-HM/0.1" },
+    "status": { "type": "string", "enum": ["draft", "published"] },
     "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
-    "published_at": { "type": "string", "format": "date-time" },
-    "expires_at": { "type": "string", "format": "date-time" },
+    "published_at": { "anyOf": [{ "type": "null" }, { "type": "string", "format": "date-time" }] },
+    "expires_at": { "anyOf": [{ "type": "null" }, { "type": "string", "format": "date-time" }] },
     "identity": {
       "type": "object",
       "additionalProperties": false,
@@ -160,12 +162,12 @@
       "required": ["dns_verification_host", "public_key", "manifest_hash", "previous_hash", "signature", "peer_attestations"],
       "properties": {
         "dns_verification_host": { "type": "string", "pattern": "^_b2b-hm\\." },
-        "public_key": { "$ref": "#/$defs/ed25519Key" },
-        "manifest_hash": { "$ref": "#/$defs/sha256" },
+        "public_key": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ed25519Key" }] },
+        "manifest_hash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] },
         "previous_hash": {
           "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }]
         },
-        "signature": { "$ref": "#/$defs/ed25519Signature" },
+        "signature": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ed25519Signature" }] },
         "peer_attestations": {
           "type": "array",
           "items": {

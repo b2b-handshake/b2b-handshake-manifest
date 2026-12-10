@@ -3,17 +3,33 @@
 // calcula manifest_hash (SHA-256 canónico) y firma Ed25519 sobre ese hash.
 // Falla cerrado: no firma borradores con placeholders de contenido (fuera de trust,
 // cuyos valores pre-firma son reemplazados aquí) ni manifiestos que no validan.
+// Flujo draft → published (SPEC §2.1): un manifiesto status "draft" solo se promueve
+// y firma con --approve explícito; --dry-run muestra el pre-vuelo sin escribir nada.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { applySignature, findPlaceholders, validateManifest } from './lib/core.js';
+import {
+  applySignature,
+  findPlaceholders,
+  formatPreflightSummary,
+  summarizePreflight,
+  validateManifest,
+} from './lib/core.js';
 
 function usage() {
   console.error(`Uso: node tools/sign.js <manifiesto.json> --key <privada.pem> [opciones]
+       node tools/sign.js <manifiesto.json> --dry-run [--previous <prev.json>]
 
-  --key           llave privada Ed25519 (la generada por keygen.js)
+  --key           llave privada Ed25519 (la generada por keygen.js); obligatoria para firmar
+  --dry-run       pre-vuelo: muestra identidad, SLA, canal, impacto de lock 30d/cooldown 180d,
+                  needs y standards contra --previous (si se entrega). No firma ni escribe nada
+                  y no requiere --key. Exit 0 = pre-vuelo mostrado (revisa los bloqueos en la salida).
+  --approve       promoción explícita draft → published: obligatoria si la entrada tiene
+                  status "draft" (sin --approve se muestra el pre-vuelo y no se firma nada).
   --previous      manifiesto anterior firmado (encadena previous_hash y exige el lock de 30d)
   --previous-hash sha256:<hex> directo, en vez de --previous
-  --out           archivo de salida (default: sobrescribe el manifiesto de entrada)
+  --out           archivo de salida (default: sobrescribe la entrada si ya era "published";
+                  si se promueve un "draft", escribe el hermano b2b-handshake.json y deja
+                  intacta la fuente draft)
   --history-dir   guarda snapshot <hash>.json y actualiza el b2b-changelog.json hermano
   --at            instante ISO de firma (default: ahora); fija published_at y valida
                   contra ese instante — úsalo solo para tests determinísticos.
@@ -22,7 +38,10 @@ function usage() {
 
 const args = process.argv.slice(2);
 let input = null;
-const opts = { key: null, previous: null, previousHash: null, out: null, historyDir: null, at: null };
+const opts = {
+  key: null, previous: null, previousHash: null, out: null, historyDir: null, at: null,
+  dryRun: false, approve: false,
+};
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   const next = () => {
@@ -36,11 +55,13 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--out') opts.out = next();
   else if (a === '--history-dir') opts.historyDir = next();
   else if (a === '--at') opts.at = next();
+  else if (a === '--dry-run') opts.dryRun = true;
+  else if (a === '--approve') opts.approve = true;
   else if (a.startsWith('--')) { console.error(`flag desconocido: ${a}`); usage(); process.exit(2); }
   else if (!input) input = a;
   else { console.error(`argumento inesperado: ${a}`); usage(); process.exit(2); }
 }
-if (!input || !opts.key) { usage(); process.exit(2); }
+if (!input) { usage(); process.exit(2); }
 
 function readJson(path, label) {
   try {
@@ -52,15 +73,7 @@ function readJson(path, label) {
 }
 
 const manifest = readJson(input, 'manifiesto');
-// Placeholders de contenido (needs, identity, capabilities…) bloquean la firma:
-// son datos que el emisor debe confirmar. Los de trust.* son valores pre-firma
-// que applySignature sobrescribe (public_key, manifest_hash, signature).
-const placeholders = findPlaceholders(manifest).filter((p) => !p.path.startsWith('$.trust.'));
-if (placeholders.length > 0) {
-  console.error('manifiesto borrador: contiene placeholders de contenido sin confirmar; complétalos antes de firmar:');
-  for (const p of placeholders) console.error(`  - ${p.path}: "${p.value}"`);
-  process.exit(1);
-}
+const originalStatus = manifest.status;
 
 let previousManifest = null;
 let previousHash = opts.previousHash;
@@ -76,6 +89,40 @@ if (opts.previous) {
     process.exit(1);
   }
   previousHash = prev;
+}
+
+const printPreflight = () => {
+  console.log(formatPreflightSummary(summarizePreflight(manifest, previousManifest)));
+};
+
+// Pre-vuelo: revisión sin firmar ni escribir (no requiere llave).
+if (opts.dryRun) {
+  printPreflight();
+  console.log('dry-run: no se firmó ni escribió ningún archivo.');
+  process.exit(0);
+}
+
+// Promoción explícita: un draft jamás se firma por accidente.
+if (originalStatus === 'draft' && !opts.approve) {
+  printPreflight();
+  console.error('\nsign: el manifiesto está en draft; para promoverlo a published debes confirmarlo explícitamente con --approve (no se firmó nada).');
+  process.exit(1);
+}
+if (originalStatus !== 'draft' && originalStatus !== 'published') {
+  printPreflight();
+  console.error(`\nsign: status debe ser "draft" o "published", recibido: ${JSON.stringify(originalStatus ?? null)} (no se firmó nada).`);
+  process.exit(1);
+}
+if (!opts.key) { usage(); process.exit(2); }
+
+// Placeholders de contenido (needs, identity, capabilities…) bloquean la firma:
+// son datos que el emisor debe confirmar. Los de trust.* son valores pre-firma
+// que applySignature sobrescribe (public_key, manifest_hash, signature).
+const placeholders = findPlaceholders(manifest).filter((p) => !p.path.startsWith('$.trust.'));
+if (placeholders.length > 0) {
+  console.error('manifiesto borrador: contiene placeholders de contenido sin confirmar; complétalos antes de firmar:');
+  for (const p of placeholders) console.error(`  - ${p.path}: "${p.value}"`);
+  process.exit(1);
 }
 
 // Historial previo (para cooldown) y changelog: se leen antes de escribir nada.
@@ -104,6 +151,7 @@ if (opts.historyDir) {
 
 // Instante de firma: por defecto ahora (UTC); --at solo para tests determinísticos.
 // published_at/expires_at (+90d exactos) se fijan siempre aquí, antes de hashear.
+// applySignature deja el resultado en status "published" (promoción del draft).
 const atMs = opts.at ? Date.parse(opts.at) : Date.now();
 if (Number.isNaN(atMs)) {
   console.error(`--at: instante inválido: ${JSON.stringify(opts.at)}`);
@@ -135,7 +183,10 @@ if (!result.valid) {
   process.exit(1);
 }
 
-const outPath = opts.out ?? input;
+// Al promover un draft sin --out explícito, la publicación va al hermano
+// b2b-handshake.json y la fuente draft queda intacta para seguir iterando.
+const promotedFromDraft = originalStatus === 'draft';
+const outPath = opts.out ?? (promotedFromDraft ? join(dirname(input), 'b2b-handshake.json') : input);
 const content = `${JSON.stringify(signed, null, 2)}\n`;
 mkdirSync(dirname(outPath) || '.', { recursive: true });
 writeFileSync(outPath, content);
@@ -167,4 +218,9 @@ if (opts.historyDir) {
 
 console.log(`manifest_hash: ${signed.trust.manifest_hash}`);
 console.log(`firmado: ${outPath}`);
+if (promotedFromDraft) {
+  console.log(outPath === input
+    ? `promoción draft → published sobre la misma ruta: ${input}`
+    : `promoción draft → published: ${input} → ${outPath} (fuente draft intacta)`);
+}
 if (opts.historyDir) console.log(`snapshot: ${join(opts.historyDir, `${hashHex}.json`)}`);

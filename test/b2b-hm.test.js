@@ -24,6 +24,7 @@ const run = (script, args) => spawnSync(process.execPath, [tool(script), ...args
 function baseManifest() {
   return {
     protocol: 'B2B-HM/0.1',
+    status: 'published',
     version: '1.0.0',
     published_at: '2026-12-10T17:15:00-03:00',
     expires_at: '2027-03-10T17:15:00-03:00',
@@ -103,6 +104,21 @@ function signedBase(dir) {
   return { key, signed };
 }
 
+/** Borrador de trabajo (SPEC §2.1): status draft, trust criptográfico en null, sin firmar. */
+function draftBase() {
+  const draft = structuredClone(baseManifest());
+  draft.status = 'draft';
+  draft.trust = {
+    dns_verification_host: '_b2b-hm.example.com',
+    public_key: null,
+    manifest_hash: null,
+    previous_hash: null,
+    signature: null,
+    peer_attestations: [],
+  };
+  return draft;
+}
+
 const codes = (result) => new Set(result.errors.map((e) => e.code));
 
 function reverseKeys(value) {
@@ -143,6 +159,7 @@ test('round-trip CLI: keygen → sign → validate válido', () => {
   const v = run('validate.js', [out, '--json']);
   assert.equal(v.status, 0, v.stdout);
   assert.equal(JSON.parse(v.stdout).valid, true);
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).status, 'published');
 });
 
 test('tamper: modificar el contenido firmado rompe hash/firma', () => {
@@ -155,43 +172,143 @@ test('tamper: modificar el contenido firmado rompe hash/firma', () => {
   assert.ok(codes(result).has('HASH_MISMATCH') || codes(result).has('SIGNATURE_INVALID'));
 });
 
-test('borrador: placeholders bloquean validate y sign (falla cerrado)', () => {
+test('core draft/published: el estricto exige published y --draft exige draft', () => {
+  const dir = tmp();
+  const { signed } = signedBase(dir);
+  const draft = draftBase();
+  // Estricto sobre un draft sin firma: DRAFT_NOT_PUBLISHED.
+  assert.ok(codes(validateManifest(draft, { at: draft.published_at })).has('DRAFT_NOT_PUBLISHED'));
+  // Draft sobre draft: válido sin firma ni hash (relojes inactivos).
+  assert.equal(validateManifest(draft, { draft: true }).valid, true);
+  // Draft sobre un published: error de modo.
+  assert.ok(codes(validateManifest(signed, { draft: true })).has('DRAFT_EXPECTED'));
+});
+
+test('borrador: validate estricto rechaza draft, --draft pasa con warnings y sign exige --approve', () => {
   const dir = tmp();
   const key = genKey(dir);
   const example = JSON.parse(readFileSync(join(ROOT, 'examples', 'baitolab.json'), 'utf8'));
-  // El ejemplo del caso cero trae placeholders de trust (pre-firma): como borrador, validate lo rechaza.
+  assert.equal(example.status, 'draft');
   const examplePath = join(dir, 'example.json');
   writeFileSync(examplePath, JSON.stringify(example, null, 2));
+  // Estricto: un draft no es publicable.
   const v = run('validate.js', [examplePath]);
   assert.equal(v.status, 1);
-  assert.match(v.stdout, /DRAFT_PLACEHOLDER/);
-  // Un placeholder de contenido (needs) además bloquea la firma aunque trust sea reemplazable.
+  assert.match(v.stdout, /DRAFT_NOT_PUBLISHED/);
+  // --draft: el caso cero (sin placeholders) pasa como borrador.
+  const vd = run('validate.js', [examplePath, '--draft', '--json']);
+  assert.equal(vd.status, 0, vd.stdout);
+  const vdJson = JSON.parse(vd.stdout);
+  assert.equal(vdJson.valid, true);
+  assert.equal(vdJson.mode, 'draft');
+  assert.equal(vdJson.status, 'draft');
+
+  // Borrador en construcción: placeholder de contenido, sin standards y proof a la raíz.
+  // --draft lo deja pasar con warnings informativos; la firma sigue bloqueada.
   const draft = structuredClone(example);
   draft.needs[0].title = `[CONFIRMAR] ${draft.needs[0].title}`;
+  delete draft.standards;
+  draft.capabilities[0].proofs[0].url = 'https://baitolab.cl/';
   const draftPath = join(dir, 'draft.json');
   const out = join(dir, 'should-not-exist.json');
   writeFileSync(draftPath, JSON.stringify(draft, null, 2));
+  const before = readFileSync(draftPath, 'utf8');
+  const vd2 = run('validate.js', [draftPath, '--draft', '--json']);
+  assert.equal(vd2.status, 0, vd2.stdout);
+  const warningCodes = new Set(JSON.parse(vd2.stdout).warnings.map((w) => w.code));
+  assert.ok(warningCodes.has('DRAFT_PLACEHOLDER'), JSON.stringify([...warningCodes]));
+  assert.ok(warningCodes.has('STANDARDS_MISSING'), JSON.stringify([...warningCodes]));
+  assert.ok(warningCodes.has('ROOT_PROOF_GENERIC'), JSON.stringify([...warningCodes]));
+  // sign sobre draft sin --approve: falla, muestra el pre-vuelo y no firma nada.
   const s = run('sign.js', [draftPath, '--key', key.privatePath, '--out', out]);
   assert.equal(s.status, 1);
-  assert.match(s.stderr, /placeholder/);
+  assert.match(`${s.stdout}\n${s.stderr}`, /Pre-vuelo/);
+  assert.match(`${s.stdout}\n${s.stderr}`, /--approve/);
+  assert.equal(existsSync(out), false);
+  assert.equal(readFileSync(draftPath, 'utf8'), before);
+  // Ni siquiera --approve firma un draft con placeholders de contenido.
+  const s2 = run('sign.js', [draftPath, '--key', key.privatePath, '--out', out, '--approve']);
+  assert.equal(s2.status, 1);
+  assert.match(s2.stderr, /placeholder/);
   assert.equal(existsSync(out), false);
 });
 
-test('sign: reemplaza placeholders de trust, pero nunca firma contenido sin confirmar', () => {
+test('sign --dry-run: muestra impacto 30d/180d/standards contra --previous sin modificar archivos', () => {
+  const dir = tmp();
+  const key = genKey(dir);
+  const v1 = baseManifest();
+  v1.capabilities.forEach((c) => { c.published_since = '2026-01-01'; });
+  const v1Path = join(dir, 'v1.json');
+  const s1Path = join(dir, 'v1.signed.json');
+  writeFileSync(v1Path, JSON.stringify(v1, null, 2));
+  const s1 = run('sign.js', [v1Path, '--key', key.privatePath, '--out', s1Path, '--at', '2026-01-01T00:00:00Z']);
+  assert.equal(s1.status, 0, s1.stderr);
+
+  // Draft v2: retira servicio-b, suma servicio-c, sin bloque standards.
+  const draft = draftBase();
+  draft.capabilities = [
+    { ...draft.capabilities[0], published_since: '2026-01-01' },
+    {
+      id: 'servicio-c', title: 'Servicio C', description: 'Capacidad nueva de ejemplo.',
+      proofs: [{ type: 'website', url: 'https://example.com/c' }], published_since: '2026-06-01',
+    },
+  ];
+  const draftPath = join(dir, 'b2b-handshake.draft.json');
+  writeFileSync(draftPath, JSON.stringify(draft, null, 2));
+  const before = readFileSync(draftPath, 'utf8');
+
+  const r = run('sign.js', [draftPath, '--dry-run', '--previous', s1Path]);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /Ejemplo \(Ejemplo SpA\) — example\.com/);
+  assert.match(r.stdout, /SLA de respuesta: 24h hábiles/);
+  assert.match(r.stdout, /Canal de contacto: \/b2b \(cierre: \/b2b\/close\)/);
+  assert.match(r.stdout, /Entran al lock de 30d \(nuevas\): servicio-c/);
+  assert.match(r.stdout, /Entran al cooldown de 180d \(retiradas\): servicio-b/);
+  assert.match(r.stdout, /Standards: ⚠ vacío\/ausente/);
+  assert.match(r.stdout, /dry-run: no se firmó ni escribió ningún archivo/);
+  assert.equal(readFileSync(draftPath, 'utf8'), before);
+  assert.equal(existsSync(join(dir, 'b2b-handshake.json')), false);
+});
+
+test('sign --approve: promueve draft a published (reemplaza trust) y la validación estricta pasa', () => {
   const dir = tmp();
   const keysDir = join(dir, 'keys');
   const kg = run('keygen.js', ['baitolab.cl', '--out-dir', keysDir]);
   assert.equal(kg.status, 0, kg.stderr);
   const example = JSON.parse(readFileSync(join(ROOT, 'examples', 'baitolab.json'), 'utf8'));
-  example.needs[0].title = example.needs[0].title.replace('[CONFIRMAR] ', '');
-  const input = join(dir, 'baitolab-draft-ok.json');
+  // Placeholders pre-firma en trust.*: son los valores que --approve debe reemplazar.
+  example.trust.public_key = 'ed25519:[GENERADO_POR_PICKLE]';
+  example.trust.manifest_hash = 'sha256:[GENERADO_POR_PICKLE]';
+  example.trust.signature = 'ed25519:[GENERADO_POR_PICKLE]';
+  const input = join(dir, 'baitolab-handshake.draft.json');
   const out = join(dir, 'baitolab.signed.json');
   writeFileSync(input, JSON.stringify(example, null, 2));
-  // Los placeholders [GENERADO_POR_PICKLE] de trust.* siguen presentes a propósito:
-  // son los valores pre-firma que sign.js debe reemplazar.
-  const s = run('sign.js', [input, '--key', join(keysDir, 'baitolab.cl.private.pem'), '--out', out]);
+  const s = run('sign.js', [input, '--key', join(keysDir, 'baitolab.cl.private.pem'), '--out', out, '--approve']);
   assert.equal(s.status, 0, s.stderr);
+  const signed = JSON.parse(readFileSync(out, 'utf8'));
+  assert.equal(signed.status, 'published');
   const v = run('validate.js', [out]);
+  assert.equal(v.status, 0, v.stdout);
+  // La fuente draft queda intacta cuando se firma con --out.
+  assert.equal(JSON.parse(readFileSync(input, 'utf8')).status, 'draft');
+});
+
+test('sign --approve sin --out: publica el hermano b2b-handshake.json y deja la fuente draft intacta', () => {
+  const dir = tmp();
+  const key = genKey(dir);
+  const draft = draftBase();
+  const input = join(dir, 'b2b-handshake.draft.json');
+  writeFileSync(input, JSON.stringify(draft, null, 2));
+  const s = run('sign.js', [input, '--key', key.privatePath, '--approve', '--at', '2026-12-10T00:00:00Z']);
+  assert.equal(s.status, 0, s.stderr);
+  assert.match(s.stdout, /fuente draft intacta/);
+  const sibling = join(dir, 'b2b-handshake.json');
+  assert.ok(existsSync(sibling));
+  assert.equal(JSON.parse(readFileSync(sibling, 'utf8')).status, 'published');
+  const source = JSON.parse(readFileSync(input, 'utf8'));
+  assert.equal(source.status, 'draft');
+  assert.equal(source.published_at, draft.published_at);
+  const v = run('validate.js', [sibling]);
   assert.equal(v.status, 0, v.stdout);
 });
 
@@ -389,4 +506,9 @@ test('schema: topes y constantes coinciden con las reglas duras de la SPEC', () 
   assert.equal(schema.$id, 'urn:b2b-hm:schema:0.1');
   assert.equal(schema.properties.standards.maxItems, 10);
   assert.ok(schema.properties.needs.items.properties.status.enum.includes('exploratory'));
+  assert.ok(schema.required.includes('status'));
+  assert.deepEqual(schema.properties.status.enum, ['draft', 'published']);
+  assert.ok(schema.properties.trust.properties.manifest_hash.anyOf.some((x) => x.type === 'null'));
+  assert.ok(schema.properties.trust.properties.signature.anyOf.some((x) => x.type === 'null'));
+  assert.ok(schema.properties.published_at.anyOf.some((x) => x.type === 'null'));
 });
