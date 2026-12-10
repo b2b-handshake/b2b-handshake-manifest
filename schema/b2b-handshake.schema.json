@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:b2b-hm:schema:0.1",
+  "$id": "https://baitolab.cl/.well-known/b2b-handshake.schema.json",
   "title": "B2B Handshake Manifest (B2B-HM/0.1)",
   "description": "Manifiesto público firmado con el que una empresa declara qué ofrece, qué busca y bajo qué reglas acepta contacto B2B. Las reglas semánticas (TTL 90d, lock 30d, cooldown 180d, SLA <=72h) las exige tools/validate.js además de este esquema.",
   "type": "object",
@@ -81,26 +81,9 @@
         "required": ["id", "status", "title", "criteria"],
         "properties": {
           "id": { "$ref": "#/$defs/slug" },
-          "status": { "type": "string", "enum": ["open", "exploratory", "paused", "closed"] },
+          "status": { "type": "string", "enum": ["open", "closed"] },
           "title": { "type": "string", "minLength": 1 },
           "criteria": { "type": "string", "minLength": 1 }
-        }
-      }
-    },
-    "standards": {
-      "type": "array",
-      "maxItems": 10,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["code", "category", "title", "scope", "verification", "evidence_url"],
-        "properties": {
-          "code": { "type": "string", "pattern": "^[a-z0-9]+([-.][a-z0-9]+)*$" },
-          "category": { "type": "string", "enum": ["accessibility", "security", "privacy", "inclusion", "sustainability", "open_source"] },
-          "title": { "type": "string", "minLength": 1 },
-          "scope": { "type": "string", "minLength": 1 },
-          "verification": { "type": "string", "enum": ["automated_web", "public_record"] },
-          "evidence_url": { "type": "string", "pattern": "^https://[^\\s]+$" }
         }
       }
     },

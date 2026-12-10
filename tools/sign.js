@@ -14,15 +14,12 @@ function usage() {
   --previous      manifiesto anterior firmado (encadena previous_hash y exige el lock de 30d)
   --previous-hash sha256:<hex> directo, en vez de --previous
   --out           archivo de salida (default: sobrescribe el manifiesto de entrada)
-  --history-dir   guarda snapshot <hash>.json y actualiza el b2b-changelog.json hermano
-  --at            instante ISO de firma (default: ahora); fija published_at y valida
-                  contra ese instante — úsalo solo para tests determinísticos.
-                  published_at/expires_at (+90d) se refrescan siempre al firmar.`);
+  --history-dir   guarda snapshot <hash>.json y actualiza el b2b-changelog.json hermano`);
 }
 
 const args = process.argv.slice(2);
 let input = null;
-const opts = { key: null, previous: null, previousHash: null, out: null, historyDir: null, at: null };
+const opts = { key: null, previous: null, previousHash: null, out: null, historyDir: null };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   const next = () => {
@@ -35,7 +32,6 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--previous-hash') opts.previousHash = next();
   else if (a === '--out') opts.out = next();
   else if (a === '--history-dir') opts.historyDir = next();
-  else if (a === '--at') opts.at = next();
   else if (a.startsWith('--')) { console.error(`flag desconocido: ${a}`); usage(); process.exit(2); }
   else if (!input) input = a;
   else { console.error(`argumento inesperado: ${a}`); usage(); process.exit(2); }
@@ -102,16 +98,6 @@ if (opts.historyDir) {
   }
 }
 
-// Instante de firma: por defecto ahora (UTC); --at solo para tests determinísticos.
-// published_at/expires_at (+90d exactos) se fijan siempre aquí, antes de hashear.
-const atMs = opts.at ? Date.parse(opts.at) : Date.now();
-if (Number.isNaN(atMs)) {
-  console.error(`--at: instante inválido: ${JSON.stringify(opts.at)}`);
-  process.exit(2);
-}
-manifest.published_at = new Date(atMs).toISOString();
-manifest.expires_at = new Date(atMs + 90 * 86_400_000).toISOString();
-
 let signed;
 try {
   const privatePem = readFileSync(opts.key, 'utf8');
@@ -125,7 +111,7 @@ try {
 }
 
 const result = validateManifest(signed, {
-  at: atMs,
+  at: signed.published_at,
   ...(previousManifest ? { previous: previousManifest } : {}),
   history,
 });
@@ -144,21 +130,11 @@ const hashHex = signed.trust.manifest_hash.slice('sha256:'.length);
 if (opts.historyDir) {
   mkdirSync(opts.historyDir, { recursive: true });
   writeFileSync(join(opts.historyDir, `${hashHex}.json`), content);
-  const previousIds = previousManifest ? previousManifest.capabilities.map((c) => c.id) : [];
-  const currentIds = signed.capabilities.map((c) => c.id);
   const entry = {
     manifest_hash: signed.trust.manifest_hash,
     previous_hash: signed.trust.previous_hash,
     published_at: signed.published_at,
-    capabilities: currentIds,
-    events: [
-      ...currentIds
-        .filter((id) => !previousIds.includes(id))
-        .map((id) => ({ type: 'capability_added', capability_id: id, at: signed.published_at })),
-      ...previousIds
-        .filter((id) => !currentIds.includes(id))
-        .map((id) => ({ type: 'capability_removed', capability_id: id, removed_at: signed.published_at })),
-    ],
+    capabilities: signed.capabilities.map((c) => c.id),
   };
   changelog = [...changelog.filter((c) => c.manifest_hash !== entry.manifest_hash), entry]
     .sort((a, b) => String(a.published_at).localeCompare(String(b.published_at)));

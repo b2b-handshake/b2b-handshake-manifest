@@ -74,7 +74,7 @@ b2b-handshake-manifest/
 │   ├── sign.js                     # Firma, encadena previous_hash y guarda snapshot
 │   └── validate.js                 # Validador de reglas duras (+ DNS opcional)
 ├── examples/
-│   └── baitolab.json               # Caso cero: manifiesto de referencia (entrada de firma)
+│   └── baitolab.json               # Caso cero: borrador a la espera de firma
 └── skills/
     ├── b2b-hm-setup/SKILL.md       # Nivel 1: entrevista de 5 min → manifiesto + /b2b
     └── b2b-hm-agent-ops/SKILL.md   # Nivel 2: operación, SLAs, cooldowns y Radar Local
@@ -88,7 +88,7 @@ b2b-handshake-manifest/
 
 ## Caso cero
 
-`examples/baitolab.json` es el primer manifiesto real: el de [Baitolab](https://baitolab.cl), implementación de referencia del protocolo. Su versión firmada vive en `dist/.well-known/` (manifiesto vigente, `b2b-changelog.json` e historial por hash); la publicación en el dominio y la carga del TXT DNS `_b2b-hm` completan el caso cero.
+`examples/baitolab.json` es el primer manifiesto real: el de [Baitolab](https://baitolab.cl). Permanece como borrador sin firmar hasta completar dos pasos pendientes del emisor (confirmar sus datos declarados y cargar el TXT en DNS); el validador lo reporta como inválido a propósito hasta entonces.
 
 ## Licencia
 

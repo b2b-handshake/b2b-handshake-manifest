@@ -15,19 +15,13 @@ export const CAPABILITY_LOCK_DAYS = 30;
 export const RELISTING_COOLDOWN_DAYS = 180;
 export const MANIFEST_TTL_DAYS = 90;
 export const MAX_RESPONSE_SLA_HOURS = 72;
-export const SIGN_DOMAIN_PREFIX = 'b2b-hm-v0.1:';
-export const NEED_STATUSES = ['open', 'exploratory', 'paused', 'closed'];
-export const MAX_STANDARDS_ENTRIES = 10;
-export const STANDARD_CATEGORIES = ['accessibility', 'security', 'privacy', 'inclusion', 'sustainability', 'open_source'];
-export const STANDARD_VERIFICATIONS = ['automated_web', 'public_record'];
 
 const DAY_MS = 86_400_000;
 export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const STANDARD_CODE_RE = /^[a-z0-9]+([-.][a-z0-9]+)*$/;
 const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 const ED25519_RE = /^ed25519:[A-Za-z0-9_-]+$/;
-const PLACEHOLDER_RE = /\[CONFIRMAR|\[GENERADO|\[GENERAR|GENERADO_POR_PICKLE/;
+const PLACEHOLDER_RE = /\[CONFIRMAR\]|\[GENERADO|\[GENERAR|GENERADO_POR_PICKLE/;
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -76,17 +70,16 @@ export function parsePublicKeyB64Url(b64url) {
   return createPublicKey({ key: Buffer.from(b64url, 'base64url'), format: 'der', type: 'spki' });
 }
 
-/** Firma Ed25519 sobre "<dominio>:<hex ASCII>" del manifest_hash (SPEC §3.3). */
+/** Firma Ed25519 sobre el hex ASCII del manifest_hash (SPEC §3.3). */
 export function signManifestHashHex(hashHex, privateKeyPem) {
-  const payload = Buffer.from(`${SIGN_DOMAIN_PREFIX}${hashHex}`, 'utf8');
-  return cryptoSign(null, payload, createPrivateKey(privateKeyPem)).toString('base64url');
+  return cryptoSign(null, Buffer.from(hashHex, 'utf8'), createPrivateKey(privateKeyPem)).toString('base64url');
 }
 
 export function verifyManifestHashHex(hashHex, publicKeyB64Url, signatureB64Url) {
   try {
     return cryptoVerify(
       null,
-      Buffer.from(`${SIGN_DOMAIN_PREFIX}${hashHex}`, 'utf8'),
+      Buffer.from(hashHex, 'utf8'),
       parsePublicKeyB64Url(publicKeyB64Url),
       Buffer.from(signatureB64Url, 'base64url'),
     );
@@ -252,43 +245,10 @@ export function validateManifest(manifest, options = {}) {
       if (typeof need.id !== 'string' || !SLUG_RE.test(need.id)) err('NEED_ID', `needs[${i}].id debe ser slug [a-z0-9-]`);
       else if (seen.has(need.id)) err('NEED_ID_DUPLICATE', `needs[${i}].id duplicado: "${need.id}"`);
       else seen.add(need.id);
-      if (!NEED_STATUSES.includes(need.status)) err('NEED_STATUS', `needs[${i}].status debe ser uno de ${NEED_STATUSES.join('/')}`);
+      if (!['open', 'closed'].includes(need.status)) err('NEED_STATUS', `needs[${i}].status debe ser "open" o "closed"`);
       if (!nonEmptyString(need.title)) err('NEED_FIELD', `needs[${i}].title es obligatorio`);
       if (!nonEmptyString(need.criteria)) err('NEED_FIELD', `needs[${i}].criteria es obligatorio`);
     });
-  }
-
-  // standards (opcional): normativas declaradas, máx. 10 entradas con evidencia HTTPS.
-  if (manifest.standards !== undefined) {
-    if (!Array.isArray(manifest.standards)) {
-      err('STANDARDS_INVALID', 'standards debe ser un arreglo si está presente');
-    } else {
-      if (manifest.standards.length > MAX_STANDARDS_ENTRIES) {
-        err('STANDARDS_MAX', `standards admite máximo ${MAX_STANDARDS_ENTRIES} entradas, recibidas: ${manifest.standards.length}`);
-      }
-      const allowedKeys = ['code', 'category', 'title', 'scope', 'verification', 'evidence_url'];
-      manifest.standards.forEach((std, i) => {
-        const at = `standards[${i}]`;
-        if (!isPlainObject(std)) return err('STANDARD_INVALID', `${at} debe ser un objeto`);
-        for (const k of Object.keys(std)) {
-          if (!allowedKeys.includes(k)) err('STANDARD_FIELD', `${at}.${k} no está permitido (additionalProperties: false)`);
-        }
-        if (typeof std.code !== 'string' || !STANDARD_CODE_RE.test(std.code)) {
-          err('STANDARD_CODE', `${at}.code debe ser slug [a-z0-9-.] como "wcag-2.1-aa"`);
-        }
-        if (!STANDARD_CATEGORIES.includes(std.category)) {
-          err('STANDARD_CATEGORY', `${at}.category debe ser uno de ${STANDARD_CATEGORIES.join('/')}`);
-        }
-        if (!nonEmptyString(std.title)) err('STANDARD_FIELD', `${at}.title es obligatorio`);
-        if (!nonEmptyString(std.scope)) err('STANDARD_FIELD', `${at}.scope es obligatorio`);
-        if (!STANDARD_VERIFICATIONS.includes(std.verification)) {
-          err('STANDARD_VERIFICATION', `${at}.verification debe ser "automated_web" o "public_record"`);
-        }
-        let url = null;
-        try { url = new URL(std.evidence_url); } catch { url = null; }
-        if (!url || url.protocol !== 'https:') err('STANDARD_EVIDENCE_URL', `${at}.evidence_url debe ser una URL https:// válida`);
-      });
-    }
   }
 
   const channel = isPlainObject(manifest.contact_channel) ? manifest.contact_channel : {};
