@@ -317,8 +317,10 @@ export function validateManifest(manifest, options = {}) {
       warnings.push({ code: 'ROOT_PROOF_GENERIC', message: `proof genérico a la raíz del dominio en capacidad "${p.capability_id}": ${p.url} (prefiere una URL específica por capacidad)` });
     }
   } else {
-    if (manifest.status !== 'published') {
-      err('DRAFT_NOT_PUBLISHED', `status debe ser "published" para validar como manifiesto público, recibido: ${JSON.stringify(manifest.status ?? null)} (un borrador draft no se publica en /.well-known/; valídalo con --draft)`);
+    if (manifest.status === 'draft') {
+      err('DRAFT_NOT_PUBLISHED', `status debe ser "published" para validar como manifiesto público, recibido: "draft" (un borrador draft no se publica en /.well-known/; valídalo con --draft)`);
+    } else if (manifest.status !== 'published') {
+      err('STATUS_INVALID', `status debe ser "published" (manifiesto público) o "draft" (borrador; valídalo con --draft), recibido: ${JSON.stringify(manifest.status ?? null)} (sin status —legacy pre-status— o con un valor fuera de draft/published no es un manifiesto válido)`);
     }
     for (const p of findPlaceholders(manifest)) {
       err('DRAFT_PLACEHOLDER', `placeholder sin confirmar en ${p.path}: "${p.value}" (un borrador no es firmable ni publicable)`);

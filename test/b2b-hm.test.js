@@ -178,6 +178,17 @@ test('core draft/published: el estricto exige published y --draft exige draft', 
   const draft = draftBase();
   // Estricto sobre un draft sin firma: DRAFT_NOT_PUBLISHED.
   assert.ok(codes(validateManifest(draft, { at: draft.published_at })).has('DRAFT_NOT_PUBLISHED'));
+  // Estricto sobre legacy sin status o status fuera de draft/published: STATUS_INVALID (distinto de DRAFT_NOT_PUBLISHED).
+  const legacy = structuredClone(draft);
+  delete legacy.status;
+  const legacyCodes = codes(validateManifest(legacy, { at: legacy.published_at }));
+  assert.ok(legacyCodes.has('STATUS_INVALID'), JSON.stringify([...legacyCodes]));
+  assert.equal(legacyCodes.has('DRAFT_NOT_PUBLISHED'), false);
+  const invalid = structuredClone(draft);
+  invalid.status = 'archived';
+  const invalidCodes = codes(validateManifest(invalid, { at: invalid.published_at }));
+  assert.ok(invalidCodes.has('STATUS_INVALID'), JSON.stringify([...invalidCodes]));
+  assert.equal(invalidCodes.has('DRAFT_NOT_PUBLISHED'), false);
   // Draft sobre draft: válido sin firma ni hash (relojes inactivos).
   assert.equal(validateManifest(draft, { draft: true }).valid, true);
   // Draft sobre un published: error de modo.
@@ -511,4 +522,15 @@ test('schema: topes y constantes coinciden con las reglas duras de la SPEC', () 
   assert.ok(schema.properties.trust.properties.manifest_hash.anyOf.some((x) => x.type === 'null'));
   assert.ok(schema.properties.trust.properties.signature.anyOf.some((x) => x.type === 'null'));
   assert.ok(schema.properties.published_at.anyOf.some((x) => x.type === 'null'));
+  // if/then: published exige fechas y trust criptográfico como strings estrictos (sin null);
+  // el null base queda solo para borradores draft.
+  assert.equal(schema.if.properties.status.const, 'published');
+  assert.deepEqual(schema.if.required, ['status']);
+  assert.equal(schema.then.properties.published_at.type, 'string');
+  assert.equal(schema.then.properties.published_at.format, 'date-time');
+  assert.equal(schema.then.properties.expires_at.type, 'string');
+  assert.equal(schema.then.properties.expires_at.format, 'date-time');
+  assert.equal(schema.then.properties.trust.properties.public_key.$ref, '#/$defs/ed25519Key');
+  assert.equal(schema.then.properties.trust.properties.manifest_hash.$ref, '#/$defs/sha256');
+  assert.equal(schema.then.properties.trust.properties.signature.$ref, '#/$defs/ed25519Signature');
 });
