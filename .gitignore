@@ -6,6 +6,12 @@ keys.local/
 *.pem.key
 !*.public.pem
 
+# Artefactos firmados del caso cero: SÍ versionar (documentos públicos por diseño).
+# El .gitignore raíz ignora dist/ globalmente; estas negaciones lo acotan a este subrepo.
+!dist/
+!dist/.well-known/
+!dist/.well-known/b2b-history/
+
 # Artefactos locales de firma en desarrollo
 history-local/
 node_modules/

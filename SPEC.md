@@ -38,7 +38,8 @@ El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus n
 | `published_at` / `expires_at` | Instantes ISO-8601 **con zona explícita**. `expires_at − published_at = 90d` exactos (§5). |
 | `identity` | `name`, `legal_name`, `domain` (hostname), `summary`, `location`, `timezone` (IANA), `languages[]`, `service_scope[]`. |
 | `capabilities[]` | `id` (slug `[a-z0-9-]`), `title`, `description`, `proofs[]` (`{type, url}` HTTPS), `published_since` (`YYYY-MM-DD`). Máx. 5. |
-| `needs[]` | `id` (slug), `status` (`open`/`closed`), `title`, `criteria`. Puede estar vacío. |
+| `needs[]` | `id` (slug), `status` (`open`/`exploratory`/`paused`/`closed`), `title`, `criteria`. Puede estar vacío. |
+| `standards[]` (opcional) | Normativas declaradas verificables: `code`, `category`, `title`, `scope`, `verification` (`automated_web`/`public_record`), `evidence_url` HTTPS. Máx. 10. Ver §5.6. |
 | `contact_channel` | `type: "web_form"`, `path` (y `close_path` opcional para confirmar cierre), rutas relativas al dominio del emisor. |
 | `contact_policy.response_sla_hours` | Horas **hábiles** máximas de respuesta. Entero 1–72. |
 | `contact_policy.business_hours` | Texto libre, p. ej. `Mon-Fri 09:00-18:00 America/Santiago`. |
@@ -60,6 +61,7 @@ El hash se calcula sobre la serialización canónica del manifiesto:
 - Arreglos: orden preservado.
 - Primitivos: tal como los serializa JSON (`JSON.stringify`).
 - Codificación: UTF-8.
+- Alineación con **JCS (RFC 8785)**: misma ordenación de claves y serialización de strings/números. Para mantener cero dependencias, el schema restringe los valores numéricos a **enteros puros** (sin decimales ni notación exponente): en ese subconjunto, la canonización de esta implementación y JCS coinciden byte a byte.
 
 Ejemplo: `{"b":1,"a":2}` se canoniza a `{"a":2,"b":1}`. Dos documentos que solo difieren en el orden de claves producen el mismo hash.
 
@@ -74,11 +76,13 @@ Todo lo demás —incluidos `trust.public_key` y `trust.previous_hash`— forma 
 
 ### 3.3 Firma
 
-La firma es Ed25519 sobre el **hex ASCII en minúsculas** del `manifest_hash` (sin el prefijo `sha256:`):
+La firma es Ed25519 sobre el **hex ASCII en minúsculas** del `manifest_hash` (sin el prefijo `sha256:`) con separador de dominio antepuesto:
 
 ```
-signature = "ed25519:" + base64url( Ed25519Sign( private_key, ascii(hex) ) )
+signature = "ed25519:" + base64url( Ed25519Sign( private_key, ascii("b2b-hm-v0.1:" + hex) ) )
 ```
+
+El prefijo de dominio (`b2b-hm-v0.1:`, constante `SIGN_DOMAIN_PREFIX` en `tools/lib/core.js`) impide reutilizar la firma en otro protocolo que firme hashes hex desnudos, y viceversa.
 
 ### 3.4 Llave pública y anclaje DNS
 
@@ -103,7 +107,7 @@ Cada publicación nueva referencia a la anterior:
 - Al publicar, el emisor deja en su sitio:
   - `/.well-known/b2b-handshake.json` — manifiesto vigente.
   - `/.well-known/b2b-history/<hash-hex>.json` — snapshot inmutable de cada publicación.
-  - `/.well-known/b2b-changelog.json` — arreglo de entradas `{manifest_hash, previous_hash, published_at, capabilities:[ids]}` ordenadas por `published_at`.
+  - `/.well-known/b2b-changelog.json` — arreglo de entradas `{manifest_hash, previous_hash, published_at, capabilities:[ids], events:[...]}` ordenadas por `published_at`. Los `events` son estructurados: `capability_added` (`capability_id`, `at`) y `capability_removed` (`capability_id`, `removed_at`), para auditar las reglas R4/R5 sin descargar toda la cadena de snapshots. Las remociones se registran solo en el changelog: el manifiesto activo nunca declara capacidades retiradas.
 
 Los snapshots del historial local de operación pueden incluir un campo extra **no publicado** `removed_capabilities: [{ "id": "...", "removed_at": "YYYY-MM-DD" }]` por snapshot; sirve para auditar el cooldown de §5.2 y no forma parte del manifiesto público ni de su hash.
 
@@ -137,6 +141,11 @@ Un manifiesto es válido solo si cumple **todas** estas reglas. Los códigos cor
 - **R10 — Cadena:** `trust.previous_hash` referencia el `manifest_hash` previo cuando se valida contra historial. (`PREVIOUS_HASH_MISMATCH`)
 - **R11 — Firma:** `trust.signature` verifica contra `trust.public_key` (§3.3) y, si se consulta DNS, la llave coincide con el TXT `_b2b-hm.<dominio>`. (`SIGNATURE_INVALID`, `DNS_MISMATCH`, `DNS_LOOKUP_FAILED`)
 
+### 5.6 Estándares declarados
+
+- **R12 — `standards` (opcional):** máximo 10 entradas; `code` slug (`[a-z0-9-.]`), `category` dentro de `accessibility|security|privacy|inclusion|sustainability|open_source`, `verification` dentro de `automated_web|public_record`, y `evidence_url` HTTPS válida sin placeholders. (`STANDARDS_MAX`, `STANDARD_CODE`, `STANDARD_CATEGORY`, `STANDARD_VERIFICATION`, `STANDARD_EVIDENCE_URL`, `STANDARD_FIELD`)
+- Declarar un estándar **no lo certifica**: la marca de verificación en vivo la otorgan rutinas de auditoría externas (Skill Nivel 2, `audit-standards`), nunca el propio manifiesto — cultura de listas blancas: premia lo verificado, no castiga lo no verificado.
+
 > Alcance honesto: R4/R5 solo son verificables contra el historial que el verificador tenga a mano (manifiesto previo y/o snapshots públicos del emisor). Un emisor que publica su historial completo (§4) hace estas reglas auditables por terceros; sin historial, rigen como compromiso declarado.
 
 ## 6. Publicación
@@ -158,7 +167,7 @@ https://<dominio>/.well-known/b2b-history/<hash-hex>.json
 | Herramienta | Uso |
 |---|---|
 | `node tools/keygen.js <dominio> [--out-dir <dir>] [--force]` | Genera el par Ed25519 (privada 0600, fuera del repo) e imprime host y valor del TXT DNS. |
-| `node tools/sign.js <manifiesto.json> --key <privada.pem> [--previous <prev.json>] [--out <salida>] [--history-dir <dir>]` | Fija `public_key`, encadena `previous_hash`, calcula hash y firma. Falla cerrado ante placeholders o reglas duras incumplidas. Con `--history-dir` guarda snapshot y actualiza el changelog hermano. |
+| `node tools/sign.js <manifiesto.json> --key <privada.pem> [--previous <prev.json>] [--out <salida>] [--history-dir <dir>] [--at <ISO>]` | Fija `public_key`, refresca `published_at`/`expires_at` (+90d) al instante de firma (default: ahora; `--at` solo para tests determinísticos y valida contra ese instante), encadena `previous_hash`, calcula hash y firma. Falla cerrado ante placeholders o reglas duras incumplidas. Con `--history-dir` guarda snapshot y actualiza el changelog hermano (con eventos de capacidad agregada/retirada). |
 | `node tools/validate.js <manifiesto.json> [--previous <prev.json>] [--history <historial.json>] [--dns] [--at <ISO>] [--json]` | Valida estructura y reglas duras; `--dns` contrasta el TXT; `--at` fija el instante de validación (tests/re-firmas). |
 
 Códigos de salida: `0` válido · `1` inválido · `2` error de uso/lectura.
@@ -169,6 +178,8 @@ Códigos de salida: `0` válido · `1` inválido · `2` error de uso/lectura.
 2. Actualiza el TXT `_b2b-hm.<dominio>` con la llave pública nueva (privilegia no dejar ventana sin TXT).
 3. Publica un manifiesto nuevo (`version` incrementada, `previous_hash` encadenado al anterior) firmado con la llave nueva; conserva los snapshots históricos tal cual (verifican contra su llave y el TXT de su época vía historial).
 4. Revoca/destruye la privada antigua según tu política de custodia; nunca la publiques «por transparencia»: transparencia aquí = historial público, no llaves privadas.
+
+**Verificación tardía en rotación:** el verificador confía en la llave nueva `K2` vía el TXT DNS vigente, comprueba que `K2` firma el manifiesto actual (que sella el `previous_hash` de la cadena) y valida los snapshots históricos contra la `public_key` **contenida en cada snapshot encadenado** — no exige que la llave de cada época siga publicada en DNS. Como opción de transición suave, durante 7–30 días pueden coexistir dos registros TXT en `_b2b-hm.<dominio>` (el de `K1` y el de `K2`); un verificador conforme acepta el manifiesto si algún TXT coincide con su `public_key` y la cadena valida. La implementación de referencia acepta un TXT vigente a la vez.
 
 ## 9. Seguridad y privacidad
 
@@ -186,4 +197,6 @@ Las skills del repo definen el comportamiento esperado de agentes de IA frente a
 
 ## 11. Atestaciones de pares (`peer_attestations`)
 
-Una entrada `{domain, manifest_hash, signature}` declara que el emisor *conoce y respalda* un manifiesto ajeno identificado por su hash. Es un gesto de lista blanca, no un requisito: no altera la validez del manifiesto huésped y su firma sigue las mismas reglas de codificación de §3.3 (sobre el `manifest_hash` atestado).
+Una entrada `{domain, manifest_hash, signature}` declara que el emisor *conoce y respalda* un manifiesto ajeno identificado por su hash. Es un gesto de lista blanca, no un requisito: no altera la validez del manifiesto huésped.
+
+En **v0.1**, `peer_attestations` es un campo **reservado y vacío** (`[]`): su especificación criptográfica estricta (qué firma exactamente el atestante, contra qué llave y con qué vigencia) se definirá en **v0.2**. Hasta entonces, ningún verificador debe interpretar atestaciones; el schema conserva la forma de las entradas solo para compatibilidad futura.

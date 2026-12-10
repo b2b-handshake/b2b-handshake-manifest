@@ -6,12 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { verify as cryptoVerify } from 'node:crypto';
 import {
   applySignature,
   buildDnsTxtValue,
   canonicalStringify,
   computeManifestHash,
+  parsePublicKeyB64Url,
   validateManifest,
+  verifyManifestHashHex,
 } from '../tools/lib/core.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -152,15 +155,23 @@ test('tamper: modificar el contenido firmado rompe hash/firma', () => {
   assert.ok(codes(result).has('HASH_MISMATCH') || codes(result).has('SIGNATURE_INVALID'));
 });
 
-test('borrador: el ejemplo baitolab.json no valida ni se puede firmar (placeholders)', () => {
+test('borrador: placeholders bloquean validate y sign (falla cerrado)', () => {
   const dir = tmp();
   const key = genKey(dir);
-  const example = join(ROOT, 'examples', 'baitolab.json');
-  const v = run('validate.js', [example]);
+  const example = JSON.parse(readFileSync(join(ROOT, 'examples', 'baitolab.json'), 'utf8'));
+  // El ejemplo del caso cero trae placeholders de trust (pre-firma): como borrador, validate lo rechaza.
+  const examplePath = join(dir, 'example.json');
+  writeFileSync(examplePath, JSON.stringify(example, null, 2));
+  const v = run('validate.js', [examplePath]);
   assert.equal(v.status, 1);
   assert.match(v.stdout, /DRAFT_PLACEHOLDER/);
+  // Un placeholder de contenido (needs) además bloquea la firma aunque trust sea reemplazable.
+  const draft = structuredClone(example);
+  draft.needs[0].title = `[CONFIRMAR] ${draft.needs[0].title}`;
+  const draftPath = join(dir, 'draft.json');
   const out = join(dir, 'should-not-exist.json');
-  const s = run('sign.js', [example, '--key', key.privatePath, '--out', out]);
+  writeFileSync(draftPath, JSON.stringify(draft, null, 2));
+  const s = run('sign.js', [draftPath, '--key', key.privatePath, '--out', out]);
   assert.equal(s.status, 1);
   assert.match(s.stderr, /placeholder/);
   assert.equal(existsSync(out), false);
@@ -286,6 +297,87 @@ test('sign con --history-dir: guarda snapshot y changelog encadenado', () => {
   assert.deepEqual(changelog[0].capabilities, ['servicio-a', 'servicio-b']);
 });
 
+test('standards: válido, tope de 10, enums y evidence_url HTTPS', () => {
+  const dir = tmp();
+  const { signed } = signedBase(dir);
+  const at = signed.published_at;
+  const entry = { code: 'wcag-2.1-aa', category: 'accessibility', title: 'Accesible', scope: 'Sitio propio', verification: 'automated_web', evidence_url: 'https://example.com/a11y' };
+  const withStd = structuredClone(signed);
+  withStd.standards = [entry];
+  // Sin re-firmar: se afirma sobre los códigos de standards (HASH_MISMATCH por el cambio es esperado).
+  const okCodes = codes(validateManifest(withStd, { at }));
+  assert.ok(!okCodes.has('STANDARD_CODE') && !okCodes.has('STANDARD_CATEGORY') && !okCodes.has('STANDARD_EVIDENCE_URL'));
+
+  const tooMany = structuredClone(withStd);
+  tooMany.standards = Array.from({ length: 11 }, (_, i) => ({ ...entry, code: `std-${i}` }));
+  assert.ok(codes(validateManifest(tooMany, { at })).has('STANDARDS_MAX'));
+
+  const badCat = structuredClone(withStd);
+  badCat.standards[0].category = 'otra';
+  assert.ok(codes(validateManifest(badCat, { at })).has('STANDARD_CATEGORY'));
+
+  const badUrl = structuredClone(withStd);
+  badUrl.standards[0].evidence_url = 'http://example.com/a11y';
+  assert.ok(codes(validateManifest(badUrl, { at })).has('STANDARD_EVIDENCE_URL'));
+
+  const badVerif = structuredClone(withStd);
+  badVerif.standards[0].verification = 'manual';
+  assert.ok(codes(validateManifest(badVerif, { at })).has('STANDARD_VERIFICATION'));
+});
+
+test('needs: exploratory y paused son estados válidos en v0.1', () => {
+  const dir = tmp();
+  const key = genKey(dir);
+  const m = baseManifest();
+  m.needs = [
+    { id: 'exploratorio', status: 'exploratory', title: 'En exploración', criteria: 'Criterio.' },
+    { id: 'pausado', status: 'paused', title: 'Pausado', criteria: 'Criterio.' },
+  ];
+  const signed = applySignature(m, { privateKeyPem: readFileSync(key.privatePath, 'utf8') });
+  assert.equal(validateManifest(signed, { at: signed.published_at }).valid, true);
+});
+
+test('firma: el separador de dominio es obligatorio (b2b-hm-v0.1:)', () => {
+  const dir = tmp();
+  const { signed } = signedBase(dir);
+  const hashHex = signed.trust.manifest_hash.slice('sha256:'.length);
+  const pubB64 = signed.trust.public_key.slice('ed25519:'.length);
+  const sigB64 = signed.trust.signature.slice('ed25519:'.length);
+  assert.equal(verifyManifestHashHex(hashHex, pubB64, sigB64), true);
+  const bareOk = cryptoVerify(null, Buffer.from(hashHex, 'utf8'), parsePublicKeyB64Url(pubB64), Buffer.from(sigB64, 'base64url'));
+  assert.equal(bareOk, false);
+});
+
+test('changelog: eventos capability_added/capability_removed al firmar con --previous', () => {
+  const dir = tmp();
+  const key = genKey(dir);
+  const historyDir = join(dir, '.well-known', 'b2b-history');
+  const v1 = baseManifest();
+  v1.capabilities.forEach((c) => { c.published_since = '2026-01-01'; });
+  const v1Path = join(dir, 'v1.json');
+  writeFileSync(v1Path, JSON.stringify(v1, null, 2));
+  const s1Path = join(dir, 'v1.signed.json');
+  const s1 = run('sign.js', [v1Path, '--key', key.privatePath, '--out', s1Path, '--history-dir', historyDir, '--at', '2026-01-01T00:00:00Z']);
+  assert.equal(s1.status, 0, s1.stderr);
+
+  const v2 = structuredClone(v1);
+  v2.version = '1.1.0';
+  v2.capabilities = v2.capabilities.filter((c) => c.id === 'servicio-a');
+  const v2Path = join(dir, 'v2.json');
+  writeFileSync(v2Path, JSON.stringify(v2, null, 2));
+  const s2Path = join(dir, 'v2.signed.json');
+  const s2 = run('sign.js', [v2Path, '--key', key.privatePath, '--out', s2Path, '--previous', s1Path, '--history-dir', historyDir, '--at', '2026-06-01T00:00:00Z']);
+  assert.equal(s2.status, 0, s2.stderr);
+
+  const changelog = JSON.parse(readFileSync(join(dir, '.well-known', 'b2b-changelog.json'), 'utf8'));
+  assert.equal(changelog.length, 2);
+  assert.ok(changelog[0].events.every((e) => e.type === 'capability_added'));
+  assert.equal(changelog[0].events.length, 2);
+  assert.deepEqual(changelog[1].events, [
+    { type: 'capability_removed', capability_id: 'servicio-b', removed_at: '2026-06-01T00:00:00.000Z' },
+  ]);
+});
+
 test('schema: topes y constantes coinciden con las reglas duras de la SPEC', () => {
   const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'b2b-handshake.schema.json'), 'utf8'));
   assert.equal(schema.properties.capabilities.maxItems, 5);
@@ -294,4 +386,7 @@ test('schema: topes y constantes coinciden con las reglas duras de la SPEC', () 
   assert.equal(schema.properties.governance.properties.relisting_cooldown_days.const, 180);
   assert.ok(schema.required.includes('trust'));
   assert.equal(schema.properties.trust.additionalProperties, false);
+  assert.equal(schema.$id, 'urn:b2b-hm:schema:0.1');
+  assert.equal(schema.properties.standards.maxItems, 10);
+  assert.ok(schema.properties.needs.items.properties.status.enum.includes('exploratory'));
 });
