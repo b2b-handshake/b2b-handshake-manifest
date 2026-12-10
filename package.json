@@ -1,0 +1,34 @@
+{
+  "name": "b2b-handshake-manifest",
+  "version": "0.1.0",
+  "description": "B2B Handshake Manifest (B2B-HM/0.1): manifiesto público firmado entre empresas para que humanos y agentes de IA se contacten con reglas claras. Cero dependencias.",
+  "license": "MIT",
+  "type": "module",
+  "private": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "b2b-hm-keygen": "./tools/keygen.js",
+    "b2b-hm-sign": "./tools/sign.js",
+    "b2b-hm-validate": "./tools/validate.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "keygen": "node tools/keygen.js",
+    "sign": "node tools/sign.js",
+    "validate": "node tools/validate.js"
+  },
+  "exports": {
+    ".": "./tools/lib/core.js",
+    "./schema": "./schema/b2b-handshake.schema.json"
+  },
+  "keywords": [
+    "b2b",
+    "handshake",
+    "manifest",
+    "ed25519",
+    "well-known",
+    "agent-interop"
+  ]
+}

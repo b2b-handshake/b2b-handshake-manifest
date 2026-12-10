@@ -1,0 +1,385 @@
+// B2B-HM/0.1 — núcleo compartido (canonización, hash, firma y validación).
+// Cero dependencias: solo node:crypto. Ver SPEC.md §3–§5 para las definiciones normativas.
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+} from 'node:crypto';
+
+export const PROTOCOL = 'B2B-HM/0.1';
+export const DNS_TXT_VERSION = 'b2b-hm0.1';
+export const MAX_CAPABILITIES = 5;
+export const CAPABILITY_LOCK_DAYS = 30;
+export const RELISTING_COOLDOWN_DAYS = 180;
+export const MANIFEST_TTL_DAYS = 90;
+export const MAX_RESPONSE_SLA_HOURS = 72;
+
+const DAY_MS = 86_400_000;
+export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
+const ED25519_RE = /^ed25519:[A-Za-z0-9_-]+$/;
+const PLACEHOLDER_RE = /\[CONFIRMAR\]|\[GENERADO|\[GENERAR|GENERADO_POR_PICKLE/;
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const clone = (v) => structuredClone(v);
+const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
+
+/** Serialización canónica: claves ordenadas recursivamente, sin espacios (SPEC §3.1). */
+export function canonicalStringify(value) {
+  if (value === null) return 'null';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('canonical: número no finito');
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalStringify).join(',')}]`;
+  if (isPlainObject(value)) {
+    const parts = Object.keys(value)
+      .filter((k) => value[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalStringify(value[k])}`);
+    return `{${parts.join(',')}}`;
+  }
+  throw new TypeError(`canonical: tipo no soportado ${typeof value}`);
+}
+
+/**
+ * manifest_hash = sha256:hex(canonical(manifiesto con trust.manifest_hash=null y trust.signature=null)).
+ * El resto de trust (public_key, previous_hash) sí forma parte del contenido firmado.
+ */
+export function computeManifestHash(manifest) {
+  const payload = clone(manifest);
+  payload.trust = { ...(isPlainObject(payload.trust) ? payload.trust : {}), manifest_hash: null, signature: null };
+  return createHash('sha256').update(canonicalStringify(payload), 'utf8').digest('hex');
+}
+
+export function publicKeyB64UrlFromPrivatePem(privateKeyPem) {
+  const pub = createPublicKey(createPrivateKey(privateKeyPem));
+  return pub.export({ format: 'der', type: 'spki' }).toString('base64url');
+}
+
+export function publicKeyB64UrlFromPublicPem(publicKeyPem) {
+  return createPublicKey(publicKeyPem).export({ format: 'der', type: 'spki' }).toString('base64url');
+}
+
+export function parsePublicKeyB64Url(b64url) {
+  return createPublicKey({ key: Buffer.from(b64url, 'base64url'), format: 'der', type: 'spki' });
+}
+
+/** Firma Ed25519 sobre el hex ASCII del manifest_hash (SPEC §3.3). */
+export function signManifestHashHex(hashHex, privateKeyPem) {
+  return cryptoSign(null, Buffer.from(hashHex, 'utf8'), createPrivateKey(privateKeyPem)).toString('base64url');
+}
+
+export function verifyManifestHashHex(hashHex, publicKeyB64Url, signatureB64Url) {
+  try {
+    return cryptoVerify(
+      null,
+      Buffer.from(hashHex, 'utf8'),
+      parsePublicKeyB64Url(publicKeyB64Url),
+      Buffer.from(signatureB64Url, 'base64url'),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Devuelve un manifiesto nuevo con public_key, manifest_hash y signature ya aplicados. */
+export function applySignature(manifest, { privateKeyPem, previousHash } = {}) {
+  if (!isPlainObject(manifest)) throw new TypeError('applySignature: el manifiesto debe ser un objeto');
+  const next = clone(manifest);
+  next.trust = isPlainObject(next.trust) ? next.trust : {};
+  if (previousHash !== undefined) next.trust.previous_hash = previousHash;
+  next.trust.public_key = `ed25519:${publicKeyB64UrlFromPrivatePem(privateKeyPem)}`;
+  next.trust.manifest_hash = null;
+  next.trust.signature = null;
+  const hashHex = computeManifestHash(next);
+  next.trust.manifest_hash = `sha256:${hashHex}`;
+  next.trust.signature = `ed25519:${signManifestHashHex(hashHex, privateKeyPem)}`;
+  return next;
+}
+
+export function buildDnsTxtValue(publicKeyB64Url) {
+  return `v=${DNS_TXT_VERSION}; k=ed25519; p=${publicKeyB64Url}`;
+}
+
+/** Busca placeholders de borrador sin confirmar en cualquier string del manifiesto. */
+export function findPlaceholders(value, path = '$', out = []) {
+  if (typeof value === 'string') {
+    if (PLACEHOLDER_RE.test(value)) out.push({ path, value });
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => findPlaceholders(item, `${path}[${i}]`, out));
+  } else if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) findPlaceholders(v, `${path}.${k}`, out);
+  }
+  return out;
+}
+
+export function isValidYmd(s) {
+  if (typeof s !== 'string') return false;
+  const m = YMD_RE.exec(s);
+  if (!m) return false;
+  const ms = ymdToMs(s);
+  const d = new Date(ms);
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+export function ymdToMs(s) {
+  const m = YMD_RE.exec(s);
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+}
+
+/** Exige fecha+hora con zona explícita (Z o ±hh:mm/±hhmm): manifiestos ambiguos no se firman. */
+export function parseDateTimeWithTz(s) {
+  if (typeof s !== 'string') return NaN;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(s)) return NaN;
+  return Date.parse(s);
+}
+
+function parseInstantFlexible(s) {
+  if (isValidYmd(s)) return ymdToMs(s);
+  return parseDateTimeWithTz(s);
+}
+
+const wholeDaysBetween = (fromMs, toMs) => Math.floor((toMs - fromMs) / DAY_MS);
+
+/**
+ * Valida un manifiesto contra las reglas duras de B2B-HM/0.1 (SPEC §5).
+ * options: { at?: Date|number|string, previous?: manifiesto, history?: snapshot[], dnsTxt?: string }
+ * history: snapshots con removed_capabilities: [{ id, removed_at }] para el cooldown de 180d.
+ */
+export function validateManifest(manifest, options = {}) {
+  const errors = [];
+  const warnings = [];
+  const err = (code, message) => errors.push({ code, message });
+  const atMs = options.at === undefined
+    ? Date.now()
+    : options.at instanceof Date ? options.at.getTime() : typeof options.at === 'number' ? options.at : Date.parse(options.at);
+
+  if (!isPlainObject(manifest)) {
+    return { valid: false, errors: [{ code: 'NOT_OBJECT', message: 'el manifiesto debe ser un objeto JSON' }], warnings };
+  }
+
+  for (const p of findPlaceholders(manifest)) {
+    err('DRAFT_PLACEHOLDER', `placeholder sin confirmar en ${p.path}: "${p.value}" (un borrador no es firmable ni publicable)`);
+  }
+
+  if (manifest.protocol !== PROTOCOL) err('UNSUPPORTED_PROTOCOL', `protocol debe ser "${PROTOCOL}", recibido: ${JSON.stringify(manifest.protocol)}`);
+  if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
+    err('VERSION_INVALID', `version debe ser semver X.Y.Z, recibido: ${JSON.stringify(manifest.version)}`);
+  }
+
+  const identity = isPlainObject(manifest.identity) ? manifest.identity : {};
+  for (const field of ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone']) {
+    if (!nonEmptyString(identity[field])) err('IDENTITY_FIELD', `identity.${field} es obligatorio y no puede estar vacío`);
+  }
+  const domainOk = typeof identity.domain === 'string' && HOSTNAME_RE.test(identity.domain);
+  if (typeof identity.domain === 'string' && identity.domain && !domainOk) {
+    err('IDENTITY_DOMAIN', `identity.domain no es un hostname válido: "${identity.domain}"`);
+  }
+  for (const field of ['languages', 'service_scope']) {
+    if (!Array.isArray(identity[field]) || identity[field].length === 0 || !identity[field].every(nonEmptyString)) {
+      err('IDENTITY_FIELD', `identity.${field} debe ser un arreglo no vacío de strings`);
+    }
+  }
+
+  const publishedMs = parseDateTimeWithTz(manifest.published_at);
+  const expiresMs = parseDateTimeWithTz(manifest.expires_at);
+  if (Number.isNaN(publishedMs)) err('PUBLISHED_AT_INVALID', 'published_at debe ser ISO-8601 con zona explícita');
+  if (Number.isNaN(expiresMs)) err('EXPIRES_AT_INVALID', 'expires_at debe ser ISO-8601 con zona explícita');
+  if (!Number.isNaN(publishedMs) && !Number.isNaN(expiresMs)) {
+    if (expiresMs - publishedMs !== MANIFEST_TTL_DAYS * DAY_MS) {
+      err('TTL_NOT_90D', `expires_at debe ser exactamente published_at + ${MANIFEST_TTL_DAYS}d (TTL trimestral)`);
+    }
+    if (!Number.isNaN(atMs) && atMs > expiresMs) err('EXPIRED', `manifiesto expirado el ${manifest.expires_at}; requiere re-firma trimestral`);
+    if (!Number.isNaN(atMs) && atMs <= expiresMs && expiresMs - atMs < 14 * DAY_MS) {
+      warnings.push({ code: 'RENEWAL_DUE_SOON', message: 'el manifiesto vence en menos de 14 días; planificar re-firma' });
+    }
+  }
+
+  const capabilities = Array.isArray(manifest.capabilities) ? manifest.capabilities : null;
+  if (!capabilities) {
+    err('CAPABILITIES_INVALID', 'capabilities debe ser un arreglo');
+  } else {
+    if (capabilities.length === 0) err('CAPABILITIES_EMPTY', 'capabilities no puede estar vacío: declara al menos 1 capacidad');
+    if (capabilities.length > MAX_CAPABILITIES) {
+      err('CAPABILITIES_MAX', `máximo ${MAX_CAPABILITIES} capacidades principales, recibidas: ${capabilities.length}`);
+    }
+    const seen = new Set();
+    capabilities.forEach((cap, i) => {
+      const at = `capabilities[${i}]`;
+      if (!isPlainObject(cap)) return err('CAPABILITY_INVALID', `${at} debe ser un objeto`);
+      if (typeof cap.id !== 'string' || !SLUG_RE.test(cap.id)) err('CAPABILITY_ID', `${at}.id debe ser slug [a-z0-9-]`);
+      else if (seen.has(cap.id)) err('CAPABILITY_ID_DUPLICATE', `${at}.id duplicado: "${cap.id}"`);
+      else seen.add(cap.id);
+      if (!nonEmptyString(cap.title)) err('CAPABILITY_FIELD', `${at}.title es obligatorio`);
+      if (!nonEmptyString(cap.description)) err('CAPABILITY_FIELD', `${at}.description es obligatoria`);
+      if (!Array.isArray(cap.proofs) || cap.proofs.length === 0) {
+        err('PROOF_MISSING', `${at}.proofs exige al menos 1 enlace de evidencia verificable`);
+      } else {
+        cap.proofs.forEach((proof, j) => {
+          if (!isPlainObject(proof) || !nonEmptyString(proof.type)) err('PROOF_TYPE', `${at}.proofs[${j}].type es obligatorio`);
+          let url = null;
+          try { url = new URL(proof?.url); } catch { url = null; }
+          if (!url || url.protocol !== 'https:') err('PROOF_NOT_HTTPS', `${at}.proofs[${j}].url debe ser una URL https:// válida`);
+        });
+      }
+      if (!isValidYmd(cap.published_since)) {
+        err('CAPABILITY_DATE_INVALID', `${at}.published_since debe ser fecha YYYY-MM-DD válida`);
+      } else if (typeof manifest.published_at === 'string' && cap.published_since > manifest.published_at.slice(0, 10)) {
+        err('CAPABILITY_SINCE_FUTURE', `${at}.published_since (${cap.published_since}) es posterior a published_at`);
+      }
+    });
+  }
+
+  if (!Array.isArray(manifest.needs)) {
+    err('NEEDS_INVALID', 'needs debe ser un arreglo (vacío si no buscas nada ahora)');
+  } else {
+    const seen = new Set();
+    manifest.needs.forEach((need, i) => {
+      if (!isPlainObject(need)) return err('NEED_INVALID', `needs[${i}] debe ser un objeto`);
+      if (typeof need.id !== 'string' || !SLUG_RE.test(need.id)) err('NEED_ID', `needs[${i}].id debe ser slug [a-z0-9-]`);
+      else if (seen.has(need.id)) err('NEED_ID_DUPLICATE', `needs[${i}].id duplicado: "${need.id}"`);
+      else seen.add(need.id);
+      if (!['open', 'closed'].includes(need.status)) err('NEED_STATUS', `needs[${i}].status debe ser "open" o "closed"`);
+      if (!nonEmptyString(need.title)) err('NEED_FIELD', `needs[${i}].title es obligatorio`);
+      if (!nonEmptyString(need.criteria)) err('NEED_FIELD', `needs[${i}].criteria es obligatorio`);
+    });
+  }
+
+  const channel = isPlainObject(manifest.contact_channel) ? manifest.contact_channel : {};
+  if (channel.type !== 'web_form') err('CONTACT_CHANNEL_TYPE', 'contact_channel.type debe ser "web_form" en B2B-HM/0.1');
+  if (typeof channel.path !== 'string' || !channel.path.startsWith('/')) err('CONTACT_CHANNEL_PATH', 'contact_channel.path debe partir con /');
+  if (channel.close_path !== undefined && (typeof channel.close_path !== 'string' || !channel.close_path.startsWith('/'))) {
+    err('CONTACT_CHANNEL_PATH', 'contact_channel.close_path debe partir con /');
+  }
+
+  const policy = isPlainObject(manifest.contact_policy) ? manifest.contact_policy : {};
+  if (!Number.isInteger(policy.response_sla_hours)) {
+    err('SLA_INVALID', 'contact_policy.response_sla_hours debe ser un entero de horas hábiles');
+  } else if (policy.response_sla_hours > MAX_RESPONSE_SLA_HOURS) {
+    err('SLA_EXCEEDS_72', `response_sla_hours=${policy.response_sla_hours} supera el máximo de ${MAX_RESPONSE_SLA_HOURS}h (SPEC §5)`);
+  } else if (policy.response_sla_hours < 1) {
+    err('SLA_INVALID', 'response_sla_hours debe ser >= 1');
+  }
+  if (!nonEmptyString(policy.business_hours)) err('POLICY_FIELD', 'contact_policy.business_hours es obligatorio');
+  if (!nonEmptyString(policy.reciprocity_pact)) err('POLICY_FIELD', 'contact_policy.reciprocity_pact es obligatorio');
+  const intents = isPlainObject(policy.allowed_intents) ? policy.allowed_intents : {};
+  for (const key of ['active_need_response', 'contextual_pitch', 'partnership_inquiry', 'newsletters_and_marketing']) {
+    if (typeof intents[key] !== 'boolean') err('POLICY_INTENT', `contact_policy.allowed_intents.${key} debe ser boolean`);
+  }
+  const cadence = isPlainObject(policy.cadence_limits) ? policy.cadence_limits : {};
+  for (const key of ['max_follow_ups', 'follow_up_delay_days', 'rejection_cooldown_days']) {
+    if (!Number.isInteger(cadence[key]) || cadence[key] < 0) err('POLICY_CADENCE', `contact_policy.cadence_limits.${key} debe ser entero >= 0`);
+  }
+
+  const governance = isPlainObject(manifest.governance) ? manifest.governance : {};
+  if (governance.capability_lock_days !== CAPABILITY_LOCK_DAYS) {
+    err('GOVERNANCE_LOCK', `governance.capability_lock_days debe ser ${CAPABILITY_LOCK_DAYS} en B2B-HM/0.1`);
+  }
+  if (governance.relisting_cooldown_days !== RELISTING_COOLDOWN_DAYS) {
+    err('GOVERNANCE_COOLDOWN', `governance.relisting_cooldown_days debe ser ${RELISTING_COOLDOWN_DAYS} en B2B-HM/0.1`);
+  }
+
+  const trust = isPlainObject(manifest.trust) ? manifest.trust : {};
+  if (domainOk && trust.dns_verification_host !== `_b2b-hm.${identity.domain}`) {
+    err('DNS_HOST_MISMATCH', `trust.dns_verification_host debe ser "_b2b-hm.${identity.domain}"`);
+  }
+  const pubB64 = typeof trust.public_key === 'string' && ED25519_RE.test(trust.public_key)
+    ? trust.public_key.slice('ed25519:'.length) : null;
+  if (!pubB64) err('PUBLIC_KEY_FORMAT', 'trust.public_key debe tener formato ed25519:<base64url SPKI DER>');
+  else {
+    try { parsePublicKeyB64Url(pubB64); } catch { err('PUBLIC_KEY_INVALID', 'trust.public_key no es una llave pública Ed25519 válida'); }
+  }
+  const hashOk = typeof trust.manifest_hash === 'string' && SHA256_RE.test(trust.manifest_hash);
+  if (!hashOk) err('MANIFEST_HASH_FORMAT', 'trust.manifest_hash debe tener formato sha256:<64 hex>');
+  if (!(trust.previous_hash === null || (typeof trust.previous_hash === 'string' && SHA256_RE.test(trust.previous_hash)))) {
+    err('PREVIOUS_HASH_FORMAT', 'trust.previous_hash debe ser null o sha256:<64 hex>');
+  }
+  const sigB64 = typeof trust.signature === 'string' && ED25519_RE.test(trust.signature)
+    ? trust.signature.slice('ed25519:'.length) : null;
+  if (!sigB64) err('SIGNATURE_FORMAT', 'trust.signature debe tener formato ed25519:<base64url>');
+
+  const recomputed = computeManifestHash(manifest);
+  if (hashOk && trust.manifest_hash !== `sha256:${recomputed}`) {
+    err('HASH_MISMATCH', 'trust.manifest_hash no coincide con el SHA-256 canónico del contenido');
+  }
+  if (pubB64 && sigB64 && !verifyManifestHashHex(recomputed, pubB64, sigB64)) {
+    err('SIGNATURE_INVALID', 'trust.signature no verifica contra trust.public_key sobre el manifest_hash');
+  }
+  if (!Array.isArray(trust.peer_attestations)) err('PEER_ATTESTATIONS', 'trust.peer_attestations debe ser un arreglo (vacío si aún no tienes atestaciones)');
+
+  // Lock de 30d: contra el manifiesto previo no se puede retirar ni alterar una capacidad antes de tiempo.
+  const previous = isPlainObject(options.previous) ? options.previous : null;
+  if (previous) {
+    const prevHash = previous.trust?.manifest_hash;
+    if (typeof prevHash === 'string' && trust.previous_hash !== prevHash) {
+      err('PREVIOUS_HASH_MISMATCH', 'trust.previous_hash no encadena con el manifest_hash del manifiesto previo entregado');
+    }
+    const currentById = new Map((capabilities ?? []).filter(isPlainObject).map((c) => [c.id, c]));
+    const prevCaps = Array.isArray(previous.capabilities) ? previous.capabilities : [];
+    if (!Number.isNaN(publishedMs)) {
+      for (const prevCap of prevCaps) {
+        if (!isPlainObject(prevCap) || !isValidYmd(prevCap.published_since)) continue;
+        const ageDays = wholeDaysBetween(ymdToMs(prevCap.published_since), publishedMs);
+        const current = currentById.get(prevCap.id);
+        if (!current) {
+          if (ageDays < CAPABILITY_LOCK_DAYS) {
+            err('LOCK_VIOLATION_REMOVED', `capacidad "${prevCap.id}" retirada a los ${ageDays}d de su publicación (< ${CAPABILITY_LOCK_DAYS}d de permanencia mínima)`);
+          }
+        } else {
+          const pick = (c) => canonicalStringify({ title: c.title, description: c.description, proofs: c.proofs, published_since: c.published_since });
+          if (pick(prevCap) !== pick(current) && ageDays < CAPABILITY_LOCK_DAYS) {
+            err('LOCK_VIOLATION_CHANGED', `capacidad "${prevCap.id}" modificada dentro de su lock de ${CAPABILITY_LOCK_DAYS}d (edad ${ageDays}d)`);
+          }
+        }
+      }
+    }
+  }
+
+  // Cooldown de 180d: re-publicar un id retirado exige 180d desde su remoción registrada.
+  const history = Array.isArray(options.history) ? options.history : [];
+  const removals = [];
+  for (const snap of history) {
+    if (!isPlainObject(snap) || !Array.isArray(snap.removed_capabilities)) continue;
+    for (const r of snap.removed_capabilities) {
+      if (isPlainObject(r) && typeof r.id === 'string') removals.push(r);
+    }
+  }
+  if (previous && Array.isArray(previous.removed_capabilities)) {
+    for (const r of previous.removed_capabilities) if (isPlainObject(r) && typeof r.id === 'string') removals.push(r);
+  }
+  if (capabilities && removals.length > 0) {
+    for (const cap of capabilities) {
+      if (!isPlainObject(cap) || !isValidYmd(cap.published_since)) continue;
+      for (const r of removals) {
+        if (r.id !== cap.id) continue;
+        const removedMs = parseInstantFlexible(r.removed_at);
+        if (Number.isNaN(removedMs)) continue;
+        const sinceMs = ymdToMs(cap.published_since);
+        const diffDays = wholeDaysBetween(removedMs, sinceMs);
+        if (diffDays >= 0 && diffDays < RELISTING_COOLDOWN_DAYS) {
+          err('COOLDOWN_VIOLATION', `capacidad "${cap.id}" re-publicada a los ${diffDays}d de su retiro (< ${RELISTING_COOLDOWN_DAYS}d de cooldown)`);
+        }
+      }
+    }
+  }
+
+  if (typeof options.dnsTxt === 'string' && options.dnsTxt.length > 0) {
+    const fields = {};
+    for (const seg of options.dnsTxt.split(';')) {
+      const [k, ...rest] = seg.split('=');
+      if (k && rest.length) fields[k.trim()] = rest.join('=').trim();
+    }
+    if (fields.v !== DNS_TXT_VERSION) err('DNS_VERSION', `TXT DNS: se esperaba v=${DNS_TXT_VERSION}`);
+    if (fields.k !== 'ed25519') err('DNS_ALGO', 'TXT DNS: se esperaba k=ed25519');
+    if (!fields.p) err('DNS_KEY_MISSING', 'TXT DNS sin parámetro p=<llave pública>');
+    else if (pubB64 && fields.p !== pubB64) err('DNS_MISMATCH', 'TXT DNS p= no coincide con trust.public_key del manifiesto');
+  }
+
+  return { valid: errors.length === 0, errors, warnings };
+}

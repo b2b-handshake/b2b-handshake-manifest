@@ -1,0 +1,80 @@
+{
+  "protocol": "B2B-HM/0.1",
+  "version": "1.0.0",
+  "published_at": "2026-12-10T17:15:00-03:00",
+  "expires_at": "2027-03-10T17:15:00-03:00",
+  "identity": {
+    "name": "Baitolab",
+    "legal_name": "Agencia de Marketing Digital y Desarrollo BaitoDev SpA",
+    "domain": "baitolab.cl",
+    "summary": "Estudio boutique de ingeniería de software, desarrollo web e integraciones operativas para e-commerce.",
+    "location": "Santiago, Chile",
+    "timezone": "America/Santiago",
+    "languages": ["es"],
+    "service_scope": ["Chile", "LATAM", "Remoto"]
+  },
+  "capabilities": [
+    {
+      "id": "ecommerce-integrations",
+      "title": "Integraciones y conciliación de inventario para e-commerce",
+      "description": "Conexión de tu bodega y plataformas de venta (Bsale, Shopify, WooCommerce, Jumpseller, Multivende) con asistentes de IA y flujos operativos.",
+      "proofs": [{ "type": "product_page", "url": "https://baitolab.cl/" }],
+      "published_since": "2026-12-10"
+    },
+    {
+      "id": "custom-web-software",
+      "title": "Desarrollo de software web a medida",
+      "description": "Aplicaciones full-stack (Node.js, Vue 3, Python, PostgreSQL/MongoDB) enfocadas en resolver cuellos de botella operativos.",
+      "proofs": [{ "type": "website", "url": "https://baitolab.cl/" }],
+      "published_since": "2026-12-10"
+    },
+    {
+      "id": "fractional-cto",
+      "title": "Consultoría técnica y Fractional CTO",
+      "description": "Acompañamiento técnico y arquitectura para empresas que necesitan ordenar su operación digital sin contratar un área completa.",
+      "proofs": [{ "type": "website", "url": "https://baitolab.cl/" }],
+      "published_since": "2026-12-10"
+    }
+  ],
+  "needs": [
+    {
+      "id": "ecommerce-pilot-partners",
+      "status": "open",
+      "title": "[CONFIRMAR] Alianzas con agencias de e-commerce o tiendas con operación multicanal",
+      "criteria": "Operación activa en Chile o LATAM que necesite visibilidad y conciliación de inventario."
+    }
+  ],
+  "contact_channel": {
+    "type": "web_form",
+    "path": "/b2b",
+    "close_path": "/b2b/close"
+  },
+  "contact_policy": {
+    "response_sla_hours": 24,
+    "business_hours": "Mon-Fri 09:00-18:00 America/Santiago",
+    "allowed_intents": {
+      "active_need_response": true,
+      "contextual_pitch": true,
+      "partnership_inquiry": true,
+      "newsletters_and_marketing": false
+    },
+    "cadence_limits": {
+      "max_follow_ups": 1,
+      "follow_up_delay_days": 7,
+      "rejection_cooldown_days": 90
+    },
+    "reciprocity_pact": "Respondemos toda solicitud válida dentro de 24h hábiles. Pedimos confirmar cierre mediante el link firmado."
+  },
+  "governance": {
+    "capability_lock_days": 30,
+    "relisting_cooldown_days": 180
+  },
+  "trust": {
+    "dns_verification_host": "_b2b-hm.baitolab.cl",
+    "public_key": "ed25519:[GENERADO_POR_PICKLE]",
+    "manifest_hash": "sha256:[GENERADO_POR_PICKLE]",
+    "previous_hash": null,
+    "signature": "ed25519:[GENERADO_POR_PICKLE]",
+    "peer_attestations": []
+  }
+}

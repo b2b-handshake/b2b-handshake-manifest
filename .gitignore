@@ -1,0 +1,12 @@
+# Llaves privadas: NUNCA versionar. La privada vive fuera del repo público.
+*.private.pem
+*.key.pem
+keys/
+keys.local/
+*.pem.key
+!*.public.pem
+
+# Artefactos locales de firma en desarrollo
+history-local/
+node_modules/
+.DS_Store
