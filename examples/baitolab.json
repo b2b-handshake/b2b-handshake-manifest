@@ -24,29 +24,29 @@
   "capabilities": [
     {
       "id": "ecommerce-integrations",
-      "title": "Integraciones y conciliación de inventario para e-commerce",
-      "description": "Conexión de bodega, ERP y canales de venta (Bsale, Shopify, WooCommerce, Jumpseller, Multivende) con asistentes de IA y flujos operativos.",
+      "title": "Integraciones e-commerce, ERP y bodega para vender sin quiebres de stock",
+      "description": "Conectamos tu tienda, ERP y bodega (Bsale, Shopify, WooCommerce, Jumpseller, Multivende) con flujos automatizados y asistentes de IA para eliminar errores de despacho, sobreventa y planillas manuales.",
       "proofs": [{ "type": "product_page", "url": "https://baitolab.cl/mcp-commerce" }],
       "published_since": "2026-12-10"
     },
     {
       "id": "technical-diagnosis",
-      "title": "Diagnóstico técnico API/MCP con entregable libre",
-      "description": "Evaluación técnica acotada (3 a 5 días hábiles) de arquitectura, cuellos de botella e integraciones, con hoja de ruta accionable y 100% abonable.",
+      "title": "Diagnóstico técnico API/MCP en 3 a 5 días hábiles (100% abonable)",
+      "description": "Evaluamos tu arquitectura e integraciones en pocos días para detectar cuellos de botella reales y entregarte una hoja de ruta accionable, 100% abonable si ejecutas la solución con nosotros.",
       "proofs": [{ "type": "service_page", "url": "https://baitolab.cl/agendar-consultoria" }],
       "published_since": "2026-12-10"
     },
     {
       "id": "custom-web-software",
-      "title": "Desarrollo de software web y sistemas a medida",
-      "description": "Aplicaciones full-stack (Node.js, Vue 3, Python, PostgreSQL) enfocadas en resolver cuellos de botella operativos reales.",
+      "title": "Software web y automatización operativa a medida para escalar tu negocio",
+      "description": "Construimos aplicaciones web, portales internos y sistemas a medida (Node.js, Vue 3, Python, PostgreSQL) que reemplazan procesos lentos y reducen costos operativos desde el primer mes.",
       "proofs": [{ "type": "website", "url": "https://baitolab.cl/como-construimos-nuestra-web" }],
       "published_since": "2026-12-10"
     },
     {
       "id": "fractional-cto",
-      "title": "Consultoría técnica y Fractional CTO",
-      "description": "Acompañamiento técnico y criterio de arquitectura para empresas que necesitan ordenar su operación digital sin contratar un área interna completa.",
+      "title": "Fractional CTO y dirección técnica senior para empresas en crecimiento",
+      "description": "Te damos criterio de arquitectura, control de proveedores y liderazgo técnico senior para tomar decisiones tecnológicas seguras sin el costo fijo de contratar un área interna completa.",
       "proofs": [{ "type": "website", "url": "https://baitolab.cl/sobre-nosotros" }],
       "published_since": "2026-12-10"
     }
@@ -75,18 +75,6 @@
       "status": "open",
       "title": "Implementadores de ERP, POS y operadores 3PL en Chile",
       "criteria": "Consultores o integradores de ERPs locales (Kame, Siigo, Softland, Defontana, Odoo) y operadores logísticos que necesiten conectar APIs con e-commerce."
-    },
-    {
-      "id": "compliance-accounting-referrals",
-      "status": "exploratory",
-      "title": "Estudios contables y consultoras de cumplimiento (Ley 21.719)",
-      "criteria": "Asesorías tributarias o normativas en Chile cuyos clientes PYME requieran ordenamiento técnico de datos, bodega o sistemas web."
-    },
-    {
-      "id": "ux-ui-product-design",
-      "status": "exploratory",
-      "title": "Especialistas en diseño UX/UI B2B y producto digital",
-      "criteria": "Diseñadores freelance o estudios boutique disponibles por proyecto para acompañar desarrollos web a medida."
     }
   ],
   "standards": [
