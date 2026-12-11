@@ -11,6 +11,8 @@ import {
 export const PROTOCOL = 'B2B-HM/0.1';
 export const DNS_TXT_VERSION = 'b2b-hm0.1';
 export const MAX_CAPABILITIES = 5;
+export const MAX_NEEDS = 6;
+export const MAX_PROOFS_PER_CAPABILITY = 5;
 export const CAPABILITY_LOCK_DAYS = 30;
 export const RELISTING_COOLDOWN_DAYS = 180;
 export const MANIFEST_TTL_DAYS = 90;
@@ -21,12 +23,32 @@ export const MANIFEST_STATUSES = ['draft', 'published'];
 export const MAX_STANDARDS_ENTRIES = 10;
 export const STANDARD_CATEGORIES = ['accessibility', 'security', 'privacy', 'inclusion', 'sustainability', 'open_source'];
 export const STANDARD_VERIFICATIONS = ['automated_web', 'public_record'];
-// Hardening v0.1.1 (SPEC §5.7): tamaño total, topes de strings y tolerancia de reloj
-// para rechazar published_at en el futuro sin castigar desfases menores de reloj.
-export const MAX_MANIFEST_BYTES = 64 * 1024;
-export const MAX_LONG_STRING_CHARS = 1000;
-export const MAX_SHORT_STRING_CHARS = 256;
-export const MAX_IDENTITY_LIST_ITEMS = 20;
+// Hardening v0.1.1 (SPEC §5.7): tolerancia de reloj para rechazar published_at
+// en el futuro sin castigar desfases menores de reloj.
+// Hardening v0.1.2 (ART-20261211-b2b-hm-v012-hardening-jcs-antispam-spec-v1):
+// tope duro único de 16 KB y topes «safeText» por campo en sincronía con el
+// JSON Schema público (b2b-handshake.github.io, §1.4: sin divergencias silenciosas).
+export const MAX_MANIFEST_BYTES = 16384;
+export const MAX_NAME_CHARS = 120;
+export const MAX_LEGAL_NAME_CHARS = 160;
+export const MAX_SUMMARY_CHARS = 280;
+export const MAX_LOCATION_CHARS = 120;
+export const MAX_TIMEZONE_CHARS = 64;
+export const MAX_TITLE_CHARS = 120;
+export const MAX_DESCRIPTION_CHARS = 240;
+export const MAX_CRITERIA_CHARS = 240;
+export const MAX_SCOPE_CHARS = 240;
+export const MAX_BUSINESS_HOURS_CHARS = 120;
+export const MAX_PACT_CHARS = 280;
+export const MAX_PROOF_TYPE_CHARS = 48;
+export const MAX_URL_CHARS = 512;
+export const MAX_STANDARD_CODE_CHARS = 64;
+export const MAX_CONTACT_PATH_CHARS = 128;
+export const MAX_IDENTITY_LIST_ITEMS = 10;
+export const MAX_LANGUAGE_CHARS = 16;
+export const MAX_SERVICE_SCOPE_CHARS = 64;
+export const MAX_SLUG_CHARS = 64;
+export const CADENCE_MAX = { max_follow_ups: 10, follow_up_delay_days: 90, rejection_cooldown_days: 365 };
 export const PUBLISHED_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 const DAY_MS = 86_400_000;
@@ -42,23 +64,130 @@ const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArr
 const clone = (v) => structuredClone(v);
 const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
 
-/** Serialización canónica: claves ordenadas recursivamente, sin espacios (SPEC §3.1). */
+/**
+ * Serialización de strings según RFC 8785 (JCS) §3.2.2: escapes mínimos
+ * (`"`, `\`, `\b`, `\f`, `\n`, `\r`, `\t` y `\u00xx` para el resto de C0),
+ * resto de caracteres sin escapar (UTF-8 al hashear). Un surrogate solitario
+ * no tiene representación UTF-8 determinista entre implementaciones: se rechaza.
+ */
+function serializeJcsString(s) {
+  let out = '"';
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if (cp >= 0xd800 && cp <= 0xdfff) throw new TypeError('canonical(JCS): surrogate solitario no representable en UTF-8');
+    if (ch === '"') out += '\\"';
+    else if (ch === '\\') out += '\\\\';
+    else if (ch === '\b') out += '\\b';
+    else if (ch === '\f') out += '\\f';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (cp < 0x20) out += `\\u${cp.toString(16).padStart(4, '0')}`;
+    else out += ch;
+  }
+  return `${out}"`;
+}
+
+/**
+ * Canonización RFC 8785 (JCS) estricta (SPEC §3.1, v0.1.2 S2): claves ordenadas
+ * por unidades UTF-16 (el `.sort()` por defecto de JS), sin espacios, números
+ * como ECMAScript Number::toString (el schema solo admite enteros puros, donde
+ * esto coincide byte a byte con JCS) y strings con escapes mínimos. Cero
+ * dependencias; la equivalencia con implementaciones JCS de terceros se fija
+ * con `test-vectors.json` de la raíz del paquete.
+ */
 export function canonicalStringify(value) {
   if (value === null) return 'null';
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new TypeError('canonical: número no finito');
     return JSON.stringify(value);
   }
-  if (typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (typeof value === 'string') return serializeJcsString(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (Array.isArray(value)) return `[${value.map(canonicalStringify).join(',')}]`;
   if (isPlainObject(value)) {
     const parts = Object.keys(value)
       .filter((k) => value[k] !== undefined)
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalStringify(value[k])}`);
+      .map((k) => `${serializeJcsString(k)}:${canonicalStringify(value[k])}`);
     return `{${parts.join(',')}}`;
   }
   throw new TypeError(`canonical: tipo no soportado ${typeof value}`);
+}
+
+/** kid (v0.1.2 S3): primeros 16 hex del SHA-256 de los bytes de la llave pública (SPKI DER en base64url). */
+export function kidFromPublicKeyB64Url(b64url) {
+  return createHash('sha256').update(Buffer.from(b64url, 'base64url')).digest('hex').slice(0, 16);
+}
+
+export function kidFromPublicKeyString(publicKey) {
+  if (typeof publicKey !== 'string') return null;
+  const b64 = publicKey.startsWith('ed25519:') ? publicKey.slice('ed25519:'.length) : publicKey;
+  if (!/^[A-Za-z0-9_-]+$/.test(b64)) return null;
+  return kidFromPublicKeyB64Url(b64);
+}
+
+const KID_RE = /^[0-9a-f]{16}$/;
+
+/**
+ * Anti prompt-injection por Unicode invisible (v0.1.2 S1): controles C0/C1,
+ * Zero-Width, BiDi overrides/isolates (incl. el rango completo U+2060–U+206F
+ * del schema público), BOM y Unicode Tags (U+E0000–U+E007F) jamás aparecen en
+ * un manifiesto legítimo; son vectores de inyección de contexto contra agentes.
+ */
+const FORBIDDEN_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/u;
+
+export function hasForbiddenControlChars(s) {
+  if (typeof s !== 'string') return false;
+  if (FORBIDDEN_CHARS_RE.test(s)) return true;
+  for (let i = 0; i < s.length; i++) {
+    const cu = s.charCodeAt(i);
+    if (cu >= 0xd800 && cu <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (cu >= 0xdc00 && cu <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/** Recorre todos los strings del manifiesto (excepto el subárbol `trust`, de formato ASCII estricto) buscando S1. */
+export function findForbiddenControlChars(value, path = '$', out = []) {
+  if (typeof value === 'string') {
+    if (hasForbiddenControlChars(value)) out.push({ path, value });
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => findForbiddenControlChars(item, `${path}[${i}]`, out));
+  } else if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (path === '$' && k === 'trust') continue;
+      findForbiddenControlChars(v, `${path}.${k}`, out);
+    }
+  }
+  return out;
+}
+
+/** Zona IANA válida (v0.1.2 §1.3): patrón público `Area/Ciudad` + aceptación por `Intl` (sin dependencias). */
+export function isValidIanaTimeZone(tz) {
+  if (typeof tz !== 'string' || tz.length > MAX_TIMEZONE_CHARS) return false;
+  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+$/.test(tz)) return false;
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** ISO-8601 UTC estricto con `Z` y componentes reales (v0.1.2 S5, `proofs[].captured_at`). */
+export function isValidUtcDateTime(s) {
+  if (typeof s !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/.exec(s);
+  if (!m) return false;
+  const ms = Date.parse(s);
+  if (Number.isNaN(ms)) return false;
+  const d = new Date(ms);
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3])
+    && d.getUTCHours() === Number(m[4]) && d.getUTCMinutes() === Number(m[5]) && d.getUTCSeconds() === Number(m[6]);
 }
 
 /**
@@ -109,6 +238,7 @@ export function normalizeHost(host) {
 /** Ruta de contacto válida: parte con `/`, no es protocol-relative (`//`) y sin whitespace/control/backslash. */
 export function isValidContactPath(p) {
   return typeof p === 'string'
+    && p.length <= MAX_CONTACT_PATH_CHARS
     && p.startsWith('/')
     && !p.startsWith('//')
     && !/[\s\\\u0000-\u001f\u007f]/.test(p);
@@ -144,7 +274,9 @@ export function applySignature(manifest, { privateKeyPem, previousHash } = {}) {
   next.status = 'published';
   next.trust = isPlainObject(next.trust) ? next.trust : {};
   if (previousHash !== undefined) next.trust.previous_hash = previousHash;
-  next.trust.public_key = `ed25519:${publicKeyB64UrlFromPrivatePem(privateKeyPem)}`;
+  const pubB64 = publicKeyB64UrlFromPrivatePem(privateKeyPem);
+  next.trust.public_key = `ed25519:${pubB64}`;
+  next.trust.key_id = kidFromPublicKeyB64Url(pubB64);
   next.trust.manifest_hash = null;
   next.trust.signature = null;
   const hashHex = computeManifestHash(next);
@@ -153,8 +285,8 @@ export function applySignature(manifest, { privateKeyPem, previousHash } = {}) {
   return next;
 }
 
-export function buildDnsTxtValue(publicKeyB64Url) {
-  return `v=${DNS_TXT_VERSION}; k=ed25519; p=${publicKeyB64Url}`;
+export function buildDnsTxtValue(publicKeyB64Url, kid = kidFromPublicKeyB64Url(publicKeyB64Url)) {
+  return `v=${DNS_TXT_VERSION}; k=ed25519; kid=${kid}; p=${publicKeyB64Url}`;
 }
 
 /** Busca placeholders de borrador sin confirmar en cualquier string del manifiesto. */
@@ -222,8 +354,10 @@ export function summarizePreflight(manifest, previous = null) {
       name: m.identity?.name ?? null,
       legal_name: m.identity?.legal_name ?? null,
       domain: m.identity?.domain ?? null,
+      timezone: m.identity?.timezone ?? null,
       sameAs: Array.isArray(m.identity?.same_as) ? m.identity.same_as.filter((u) => typeof u === 'string') : [],
     },
+    keyId: m.trust?.key_id ?? null,
     slaHours: m.contact_policy?.response_sla_hours ?? null,
     contactChannel: {
       path: m.contact_channel?.path ?? null,
@@ -367,6 +501,12 @@ export function validateManifest(manifest, options = {}) {
     }
   } catch { /* valores no serializables: el resto de las reglas ya los reporta */ }
 
+  // S1 (v0.1.2): caracteres de control/invisibles/BiDi/Unicode Tags en texto
+  // libre son vectores de prompt-injection contra agentes que leen el manifiesto.
+  for (const f of findForbiddenControlChars(manifest)) {
+    err('FORBIDDEN_CONTROL_CHARS', `${f.path} contiene caracteres de control, invisibles, BiDi o Unicode Tags prohibidos (anti prompt-injection)`);
+  }
+
   const draft = options.draft === true;
   if (draft) {
     if (manifest.status !== 'draft') {
@@ -399,14 +539,21 @@ export function validateManifest(manifest, options = {}) {
 
   const identity = isPlainObject(manifest.identity) ? manifest.identity : {};
   checkUnknownFields(identity, ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone', 'languages', 'service_scope', 'same_as'], 'identity');
-  for (const field of ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone']) {
+  for (const field of ['name', 'legal_name', 'domain', 'summary', 'location']) {
     if (!nonEmptyString(identity[field])) err('IDENTITY_FIELD', `identity.${field} es obligatorio y no puede estar vacío`);
   }
-  checkStringLength(identity.name, 'identity.name', MAX_SHORT_STRING_CHARS);
-  checkStringLength(identity.legal_name, 'identity.legal_name', MAX_SHORT_STRING_CHARS);
-  checkStringLength(identity.summary, 'identity.summary', MAX_LONG_STRING_CHARS);
-  checkStringLength(identity.location, 'identity.location', MAX_SHORT_STRING_CHARS);
-  checkStringLength(identity.timezone, 'identity.timezone', MAX_SHORT_STRING_CHARS);
+  checkStringLength(identity.name, 'identity.name', MAX_NAME_CHARS);
+  checkStringLength(identity.legal_name, 'identity.legal_name', MAX_LEGAL_NAME_CHARS);
+  checkStringLength(identity.summary, 'identity.summary', MAX_SUMMARY_CHARS);
+  checkStringLength(identity.location, 'identity.location', MAX_LOCATION_CHARS);
+  // timezone es opcional en v0.1.2 (§1.3); si viene, debe ser una zona IANA válida
+  // para que el SLA de 72h hábiles no nazca ambiguo según la geografía del lector.
+  if (identity.timezone !== undefined) {
+    checkStringLength(identity.timezone, 'identity.timezone', MAX_TIMEZONE_CHARS);
+    if (!isValidIanaTimeZone(identity.timezone)) {
+      err('IDENTITY_TIMEZONE', `identity.timezone debe ser una zona IANA válida (ej. "America/Santiago"), recibido: ${JSON.stringify(identity.timezone)}`);
+    }
+  }
   const domainOk = typeof identity.domain === 'string' && HOSTNAME_RE.test(identity.domain);
   if (typeof identity.domain === 'string' && identity.domain && !domainOk) {
     err('IDENTITY_DOMAIN', `identity.domain no es un hostname válido: "${identity.domain}"`);
@@ -418,7 +565,13 @@ export function validateManifest(manifest, options = {}) {
       if (identity[field].length > MAX_IDENTITY_LIST_ITEMS) {
         err('IDENTITY_FIELD', `identity.${field} admite máximo ${MAX_IDENTITY_LIST_ITEMS} elementos (recibidos: ${identity[field].length})`);
       }
-      identity[field].forEach((item, idx) => checkStringLength(item, `identity.${field}[${idx}]`, MAX_SHORT_STRING_CHARS));
+      const itemMax = field === 'languages' ? MAX_LANGUAGE_CHARS : MAX_SERVICE_SCOPE_CHARS;
+      identity[field].forEach((item, idx) => {
+        checkStringLength(item, `identity.${field}[${idx}]`, itemMax);
+        if (field === 'languages' && typeof item === 'string' && item.length < 2) {
+          err('IDENTITY_FIELD', `identity.languages[${idx}] debe tener al menos 2 caracteres (código de idioma)`);
+        }
+      });
     }
   }
   if (options.originHost !== undefined && options.originHost !== null && typeof identity.domain === 'string' && identity.domain) {
@@ -484,23 +637,35 @@ export function validateManifest(manifest, options = {}) {
       const at = `capabilities[${i}]`;
       if (!isPlainObject(cap)) return err('CAPABILITY_INVALID', `${at} debe ser un objeto`);
       checkUnknownFields(cap, ['id', 'title', 'description', 'proofs', 'published_since'], at);
-      if (typeof cap.id !== 'string' || !SLUG_RE.test(cap.id)) err('CAPABILITY_ID', `${at}.id debe ser slug [a-z0-9-]`);
+      if (typeof cap.id !== 'string' || cap.id.length > MAX_SLUG_CHARS || !SLUG_RE.test(cap.id)) err('CAPABILITY_ID', `${at}.id debe ser slug [a-z0-9-] de máximo ${MAX_SLUG_CHARS} caracteres`);
       else if (seen.has(cap.id)) err('CAPABILITY_ID_DUPLICATE', `${at}.id duplicado: "${cap.id}"`);
       else seen.add(cap.id);
       if (!nonEmptyString(cap.title)) err('CAPABILITY_FIELD', `${at}.title es obligatorio`);
-      checkStringLength(cap.title, `${at}.title`, MAX_SHORT_STRING_CHARS);
+      checkStringLength(cap.title, `${at}.title`, MAX_TITLE_CHARS);
       if (!nonEmptyString(cap.description)) err('CAPABILITY_FIELD', `${at}.description es obligatoria`);
-      checkStringLength(cap.description, `${at}.description`, MAX_LONG_STRING_CHARS);
+      checkStringLength(cap.description, `${at}.description`, MAX_DESCRIPTION_CHARS);
       if (!Array.isArray(cap.proofs) || cap.proofs.length === 0) {
         err('PROOF_MISSING', `${at}.proofs exige al menos 1 enlace de evidencia verificable`);
       } else {
+        if (cap.proofs.length > MAX_PROOFS_PER_CAPABILITY) {
+          err('PROOFS_MAX', `${at}.proofs admite máximo ${MAX_PROOFS_PER_CAPABILITY} evidencias, recibidas: ${cap.proofs.length}`);
+        }
         cap.proofs.forEach((proof, j) => {
-          if (isPlainObject(proof)) checkUnknownFields(proof, ['type', 'url'], `${at}.proofs[${j}]`);
+          if (isPlainObject(proof)) checkUnknownFields(proof, ['type', 'url', 'content_sha256', 'captured_at'], `${at}.proofs[${j}]`);
           if (!isPlainObject(proof) || !nonEmptyString(proof.type)) err('PROOF_TYPE', `${at}.proofs[${j}].type es obligatorio`);
-          else checkStringLength(proof.type, `${at}.proofs[${j}].type`, MAX_SHORT_STRING_CHARS);
+          else checkStringLength(proof.type, `${at}.proofs[${j}].type`, MAX_PROOF_TYPE_CHARS);
+          checkStringLength(proof?.url, `${at}.proofs[${j}].url`, MAX_URL_CHARS);
           let url = null;
           try { url = new URL(proof?.url); } catch { url = null; }
           if (!url || url.protocol !== 'https:') err('PROOF_NOT_HTTPS', `${at}.proofs[${j}].url debe ser una URL https:// válida`);
+          // S5 (v0.1.2): integridad opcional para evidencias estáticas; ausentes = URL dinámica.
+          if (isPlainObject(proof) && proof.content_sha256 !== undefined
+            && (typeof proof.content_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(proof.content_sha256))) {
+            err('PROOF_CONTENT_SHA256', `${at}.proofs[${j}].content_sha256 debe ser 64 caracteres hex en minúsculas`);
+          }
+          if (isPlainObject(proof) && proof.captured_at !== undefined && !isValidUtcDateTime(proof.captured_at)) {
+            err('PROOF_CAPTURED_AT', `${at}.proofs[${j}].captured_at debe ser ISO-8601 UTC con Z (ej. 2026-12-11T15:04:05Z)`);
+          }
         });
       }
       if (!isValidYmd(cap.published_since)) {
@@ -514,19 +679,22 @@ export function validateManifest(manifest, options = {}) {
   if (!Array.isArray(manifest.needs)) {
     err('NEEDS_INVALID', 'needs debe ser un arreglo (vacío si no buscas nada ahora)');
   } else {
+    if (manifest.needs.length > MAX_NEEDS) {
+      err('NEEDS_MAX', `máximo ${MAX_NEEDS} necesidades declaradas, recibidas: ${manifest.needs.length}`);
+    }
     const seen = new Set();
     manifest.needs.forEach((need, i) => {
       const at = `needs[${i}]`;
       if (!isPlainObject(need)) return err('NEED_INVALID', `${at} debe ser un objeto`);
       checkUnknownFields(need, ['id', 'status', 'title', 'criteria'], at);
-      if (typeof need.id !== 'string' || !SLUG_RE.test(need.id)) err('NEED_ID', `${at}.id debe ser slug [a-z0-9-]`);
+      if (typeof need.id !== 'string' || need.id.length > MAX_SLUG_CHARS || !SLUG_RE.test(need.id)) err('NEED_ID', `${at}.id debe ser slug [a-z0-9-] de máximo ${MAX_SLUG_CHARS} caracteres`);
       else if (seen.has(need.id)) err('NEED_ID_DUPLICATE', `${at}.id duplicado: "${need.id}"`);
       else seen.add(need.id);
       if (!NEED_STATUSES.includes(need.status)) err('NEED_STATUS', `${at}.status debe ser uno de ${NEED_STATUSES.join('/')}`);
       if (!nonEmptyString(need.title)) err('NEED_FIELD', `${at}.title es obligatorio`);
-      checkStringLength(need.title, `${at}.title`, MAX_SHORT_STRING_CHARS);
+      checkStringLength(need.title, `${at}.title`, MAX_TITLE_CHARS);
       if (!nonEmptyString(need.criteria)) err('NEED_FIELD', `${at}.criteria es obligatorio`);
-      checkStringLength(need.criteria, `${at}.criteria`, MAX_LONG_STRING_CHARS);
+      checkStringLength(need.criteria, `${at}.criteria`, MAX_CRITERIA_CHARS);
     });
   }
 
@@ -545,19 +713,20 @@ export function validateManifest(manifest, options = {}) {
         for (const k of Object.keys(std)) {
           if (!allowedKeys.includes(k)) err('STANDARD_FIELD', `${at}.${k} no está permitido (additionalProperties: false)`);
         }
-        if (typeof std.code !== 'string' || !STANDARD_CODE_RE.test(std.code)) {
-          err('STANDARD_CODE', `${at}.code debe ser slug [a-z0-9-.] como "wcag-2.1-aa"`);
+        if (typeof std.code !== 'string' || std.code.length > MAX_STANDARD_CODE_CHARS || !STANDARD_CODE_RE.test(std.code)) {
+          err('STANDARD_CODE', `${at}.code debe ser slug [a-z0-9-.] de máximo ${MAX_STANDARD_CODE_CHARS} caracteres como "wcag-2.1-aa"`);
         }
         if (!STANDARD_CATEGORIES.includes(std.category)) {
           err('STANDARD_CATEGORY', `${at}.category debe ser uno de ${STANDARD_CATEGORIES.join('/')}`);
         }
         if (!nonEmptyString(std.title)) err('STANDARD_FIELD', `${at}.title es obligatorio`);
-        checkStringLength(std.title, `${at}.title`, MAX_SHORT_STRING_CHARS);
+        checkStringLength(std.title, `${at}.title`, MAX_TITLE_CHARS);
         if (!nonEmptyString(std.scope)) err('STANDARD_FIELD', `${at}.scope es obligatorio`);
-        checkStringLength(std.scope, `${at}.scope`, MAX_LONG_STRING_CHARS);
+        checkStringLength(std.scope, `${at}.scope`, MAX_SCOPE_CHARS);
         if (!STANDARD_VERIFICATIONS.includes(std.verification)) {
           err('STANDARD_VERIFICATION', `${at}.verification debe ser "automated_web" o "public_record"`);
         }
+        checkStringLength(std.evidence_url, `${at}.evidence_url`, MAX_URL_CHARS);
         let url = null;
         try { url = new URL(std.evidence_url); } catch { url = null; }
         if (!url || url.protocol !== 'https:') err('STANDARD_EVIDENCE_URL', `${at}.evidence_url debe ser una URL https:// válida`);
@@ -583,9 +752,9 @@ export function validateManifest(manifest, options = {}) {
     err('SLA_INVALID', 'response_sla_hours debe ser >= 1');
   }
   if (!nonEmptyString(policy.business_hours)) err('POLICY_FIELD', 'contact_policy.business_hours es obligatorio');
-  checkStringLength(policy.business_hours, 'contact_policy.business_hours', MAX_SHORT_STRING_CHARS);
+  checkStringLength(policy.business_hours, 'contact_policy.business_hours', MAX_BUSINESS_HOURS_CHARS);
   if (!nonEmptyString(policy.reciprocity_pact)) err('POLICY_FIELD', 'contact_policy.reciprocity_pact es obligatorio');
-  checkStringLength(policy.reciprocity_pact, 'contact_policy.reciprocity_pact', MAX_LONG_STRING_CHARS);
+  checkStringLength(policy.reciprocity_pact, 'contact_policy.reciprocity_pact', MAX_PACT_CHARS);
   const intents = isPlainObject(policy.allowed_intents) ? policy.allowed_intents : {};
   checkUnknownFields(intents, ['active_need_response', 'contextual_pitch', 'partnership_inquiry', 'newsletters_and_marketing'], 'contact_policy.allowed_intents');
   for (const key of ['active_need_response', 'contextual_pitch', 'partnership_inquiry', 'newsletters_and_marketing']) {
@@ -595,6 +764,7 @@ export function validateManifest(manifest, options = {}) {
   checkUnknownFields(cadence, ['max_follow_ups', 'follow_up_delay_days', 'rejection_cooldown_days'], 'contact_policy.cadence_limits');
   for (const key of ['max_follow_ups', 'follow_up_delay_days', 'rejection_cooldown_days']) {
     if (!Number.isInteger(cadence[key]) || cadence[key] < 0) err('POLICY_CADENCE', `contact_policy.cadence_limits.${key} debe ser entero >= 0`);
+    else if (cadence[key] > CADENCE_MAX[key]) err('POLICY_CADENCE', `contact_policy.cadence_limits.${key} supera el máximo de ${CADENCE_MAX[key]} (tope v0.1.2 del schema público)`);
   }
 
   const governance = isPlainObject(manifest.governance) ? manifest.governance : {};
@@ -607,7 +777,7 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const trust = isPlainObject(manifest.trust) ? manifest.trust : {};
-  checkUnknownFields(trust, ['dns_verification_host', 'public_key', 'manifest_hash', 'previous_hash', 'signature', 'peer_attestations'], 'trust');
+  checkUnknownFields(trust, ['dns_verification_host', 'key_id', 'public_key', 'manifest_hash', 'previous_hash', 'signature', 'peer_attestations'], 'trust');
   // En draft, trust.manifest_hash / trust.signature / trust.public_key pueden ser null
   // (sin firma ni hash sellado todavía, SPEC §2.1): se omite toda la verificación
   // criptográfica y de formatos de trust. En published se exige todo, como siempre.
@@ -631,12 +801,24 @@ export function validateManifest(manifest, options = {}) {
       ? trust.signature.slice('ed25519:'.length) : null;
     if (!sigB64) err('SIGNATURE_FORMAT', 'trust.signature debe tener formato ed25519:<base64url>');
 
-    const recomputed = computeManifestHash(manifest);
-    if (hashOk && trust.manifest_hash !== `sha256:${recomputed}`) {
+    // Un string no canonizable (surrogate solitario, ya marcado S1) no debe
+    // hacer explotar la validación: sin hash recomputable no hay comparación posible.
+    let recomputed = null;
+    try { recomputed = computeManifestHash(manifest); } catch { recomputed = null; }
+    if (recomputed !== null && hashOk && trust.manifest_hash !== `sha256:${recomputed}`) {
       err('HASH_MISMATCH', 'trust.manifest_hash no coincide con el SHA-256 canónico del contenido');
     }
-    if (pubB64 && sigB64 && !verifyManifestHashHex(recomputed, pubB64, sigB64)) {
+    if (recomputed !== null && pubB64 && sigB64 && !verifyManifestHashHex(recomputed, pubB64, sigB64)) {
       err('SIGNATURE_INVALID', 'trust.signature no verifica contra trust.public_key sobre el manifest_hash');
+    }
+  }
+  // S3 (v0.1.2): kid opcional y retrocompatible. Si está, debe ser el kid real de
+  // la llave embebida (formato siempre; coincidencia cuando hay llave parseable).
+  if (trust.key_id !== undefined && trust.key_id !== null) {
+    if (typeof trust.key_id !== 'string' || !KID_RE.test(trust.key_id)) {
+      err('TRUST_KEY_ID_FORMAT', 'trust.key_id debe ser 16 caracteres hex en minúsculas (kid = SHA-256(public_key)[:16])');
+    } else if (pubB64 && trust.key_id !== kidFromPublicKeyB64Url(pubB64)) {
+      err('KEY_ID_MISMATCH', 'trust.key_id no coincide con el kid calculado desde trust.public_key');
     }
   }
   if (!Array.isArray(trust.peer_attestations)) err('PEER_ATTESTATIONS', 'trust.peer_attestations debe ser un arreglo (vacío si aún no tienes atestaciones)');
@@ -666,7 +848,10 @@ export function validateManifest(manifest, options = {}) {
             err('LOCK_VIOLATION_REMOVED', `capacidad "${prevCap.id}" retirada a los ${ageDays}d de su publicación (< ${CAPABILITY_LOCK_DAYS}d de permanencia mínima)`);
           }
         } else {
-          const pick = (c) => canonicalStringify({ title: c.title, description: c.description, proofs: c.proofs, published_since: c.published_since });
+          const pick = (c) => {
+            const obj = { title: c.title, description: c.description, proofs: c.proofs, published_since: c.published_since };
+            try { return canonicalStringify(obj); } catch { return JSON.stringify(obj); }
+          };
           if (pick(prevCap) !== pick(current) && ageDays < CAPABILITY_LOCK_DAYS) {
             err('LOCK_VIOLATION_CHANGED', `capacidad "${prevCap.id}" modificada dentro de su lock de ${CAPABILITY_LOCK_DAYS}d (edad ${ageDays}d)`);
           }
@@ -712,7 +897,15 @@ export function validateManifest(manifest, options = {}) {
     // Rotación suave (SPEC §8): pueden coexistir K1 y K2; basta UN registro conforme.
     const parsed = dnsRecords.map((txt) => parseDnsTxtValue(txt));
     const candidates = parsed.filter((f) => f && (f.v === DNS_TXT_VERSION || String(f.v ?? '').startsWith('b2b-hm')));
-    const matches = (f) => f && f.v === DNS_TXT_VERSION && f.k === 'ed25519' && f.p && (!pubB64 || f.p === pubB64);
+    // S3: con trust.key_id, el emparejamiento va primero por kid (rotación K1/K2):
+    // un TXT con kid explícito distinto nunca calza, aunque la p= coincida;
+    // un TXT legacy sin kid sigue calzando por p= (retrocompatible).
+    const keyId = typeof trust.key_id === 'string' && KID_RE.test(trust.key_id) ? trust.key_id : null;
+    const matches = (f) => {
+      if (!(f && f.v === DNS_TXT_VERSION && f.k === 'ed25519' && f.p && (!pubB64 || f.p === pubB64))) return false;
+      if (keyId && f.kid !== undefined) return f.kid === keyId;
+      return true;
+    };
     if (!candidates.some(matches)) {
       if (candidates.length === 0) {
         err('DNS_VERSION', `TXT DNS: se esperaba v=${DNS_TXT_VERSION}`);
@@ -720,6 +913,8 @@ export function validateManifest(manifest, options = {}) {
         err('DNS_KEY_MISSING', 'TXT DNS sin parámetro p=<llave pública>');
       } else if (!candidates.some((f) => f.v === DNS_TXT_VERSION && f.k === 'ed25519')) {
         err('DNS_ALGO', 'TXT DNS: se esperaba k=ed25519');
+      } else if (pubB64 && keyId && candidates.some((f) => f.p === pubB64)) {
+        err('DNS_KID_MISMATCH', 'un TXT coincide en p= pero su kid= no coincide con trust.key_id (slot de rotación incorrecto)');
       } else if (pubB64) {
         err('DNS_MISMATCH', 'ningún TXT DNS p= coincide con trust.public_key del manifiesto');
       }

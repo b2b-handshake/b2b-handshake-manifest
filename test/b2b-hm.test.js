@@ -8,10 +8,13 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
 import {
+  MAX_MANIFEST_BYTES,
   applySignature,
   buildDnsTxtValue,
   canonicalStringify,
   computeManifestHash,
+  kidFromPublicKeyB64Url,
+  parseDnsTxtValue,
   parsePublicKeyB64Url,
   validateManifest,
   verifyManifestHashHex,
@@ -516,6 +519,7 @@ test('schema: topes y constantes coinciden con las reglas duras de la SPEC', () 
   assert.equal(schema.properties.trust.additionalProperties, false);
   assert.equal(schema.$id, 'urn:b2b-hm:schema:0.1');
   assert.equal(schema.properties.standards.maxItems, 10);
+  assert.equal(schema.properties.needs.maxItems, 6);
   assert.ok(schema.properties.needs.items.properties.status.enum.includes('exploratory'));
   assert.ok(schema.required.includes('status'));
   assert.deepEqual(schema.properties.status.enum, ['draft', 'published']);
@@ -748,14 +752,21 @@ test('hardening keygen: default fuera del CWD (~/.config/b2b-hm/keys, dir 0700) 
   assert.match(inside.stderr, /advertencia/);
 });
 
-test('schema v0.1.1: topes de strings/listas y pattern de path anti protocol-relative en sincronía con core', () => {
+test('schema v0.1.2: topes safeText/listas y pattern de path anti protocol-relative en sincronía con core', () => {
   const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'b2b-handshake.schema.json'), 'utf8'));
-  assert.equal(schema.properties.identity.properties.summary.maxLength, 1000);
-  assert.equal(schema.properties.identity.properties.languages.maxItems, 20);
-  assert.equal(schema.properties.capabilities.items.properties.description.maxLength, 1000);
-  assert.equal(schema.properties.capabilities.items.properties.title.maxLength, 256);
-  assert.equal(schema.properties.needs.items.properties.criteria.maxLength, 1000);
-  assert.equal(schema.properties.contact_policy.properties.reciprocity_pact.maxLength, 1000);
+  assert.equal(schema.properties.identity.properties.summary.$ref, '#/$defs/safeText280');
+  assert.equal(schema.$defs.safeText280.maxLength, 280);
+  assert.equal(schema.$defs.safeText240.maxLength, 240);
+  assert.equal(schema.$defs.safeText120.maxLength, 120);
+  assert.equal(schema.$defs.safeText160.maxLength, 160);
+  assert.equal(schema.properties.identity.properties.languages.maxItems, 10);
+  assert.equal(schema.properties.identity.properties.languages.items.maxLength, 16);
+  assert.equal(schema.properties.capabilities.items.properties.description.$ref, '#/$defs/safeText240');
+  assert.equal(schema.properties.capabilities.items.properties.title.$ref, '#/$defs/safeText120');
+  assert.equal(schema.properties.needs.items.properties.criteria.$ref, '#/$defs/safeText240');
+  assert.equal(schema.properties.needs.maxItems, 6);
+  assert.equal(schema.properties.contact_policy.properties.reciprocity_pact.$ref, '#/$defs/safeText280');
+  assert.equal(schema.properties.contact_channel.properties.path.maxLength, 128);
   const pathRe = new RegExp(schema.properties.contact_channel.properties.path.pattern);
   assert.equal(pathRe.test('/b2b'), true);
   assert.equal(pathRe.test('//evil.example'), false);
@@ -774,4 +785,223 @@ test('compat v0.1.1+same_as: manifiesto firmado con identity.same_as valida en e
   const bad = structuredClone(signed);
   bad.identity.injected = 'x';
   assert.ok(codes(validateManifest(bad, { at: signed.published_at })).has('UNKNOWN_FIELD'));
+});
+
+// ── Hardening v0.1.2 (ART-20261211-b2b-hm-v012-hardening-jcs-antispam-spec-v1) ──
+
+test('v0.1.2 §1: tope duro de 16 KB (MANIFEST_TOO_LARGE) y needs.maxItems=6 (NEEDS_MAX)', () => {
+  assert.equal(MAX_MANIFEST_BYTES, 16384);
+  const dir = tmp();
+  const { signed, key } = signedBase(dir);
+  const at = signed.published_at;
+
+  const huge = structuredClone(signed);
+  huge.trust.peer_attestations = Array.from({ length: 300 }, (_, i) => ({
+    domain: `peer-${i}.example.com`,
+    manifest_hash: `sha256:${'0'.repeat(64)}`,
+    signature: `ed25519:${'A'.repeat(86)}`,
+  }));
+  assert.ok(Buffer.byteLength(JSON.stringify(huge), 'utf8') > MAX_MANIFEST_BYTES);
+  assert.ok(codes(validateManifest(huge, { at })).has('MANIFEST_TOO_LARGE'));
+  // El caso cero y el manifiesto firmado de baitolab.cl caben holgados en 16 KB.
+  for (const rel of ['examples/baitolab.json']) {
+    const m = JSON.parse(readFileSync(join(ROOT, rel), 'utf8'));
+    assert.ok(Buffer.byteLength(JSON.stringify(m), 'utf8') <= MAX_MANIFEST_BYTES, rel);
+  }
+
+  const seven = structuredClone(signed);
+  seven.needs = Array.from({ length: 7 }, (_, i) => ({ id: `need-${i}`, status: 'open', title: `Need ${i}`, criteria: 'Criterio.' }));
+  assert.ok(codes(validateManifest(seven, { at })).has('NEEDS_MAX'));
+
+  const six = baseManifest();
+  six.needs = Array.from({ length: 6 }, (_, i) => ({ id: `need-${i}`, status: 'open', title: `Need ${i}`, criteria: 'Criterio.' }));
+  const signedSix = applySignature(six, { privateKeyPem: readFileSync(key.privatePath, 'utf8') });
+  assert.equal(validateManifest(signedSix, { at: signedSix.published_at }).valid, true);
+});
+
+test('v0.1.2 §1.3: identity.timezone es opcional, pero si está debe ser zona IANA válida', () => {
+  const dir = tmp();
+  const { key } = signedBase(dir);
+  const pem = readFileSync(key.privatePath, 'utf8');
+
+  const sinTz = baseManifest();
+  delete sinTz.identity.timezone;
+  const signedSinTz = applySignature(sinTz, { privateKeyPem: pem });
+  assert.equal(validateManifest(signedSinTz, { at: signedSinTz.published_at }).valid, true);
+
+  for (const badTz of ['Marte/Olimpo', 'santiago', 'America/Santiago ', 42]) {
+    const m = baseManifest();
+    m.identity.timezone = badTz;
+    const signedBad = applySignature(m, { privateKeyPem: pem });
+    assert.ok(codes(validateManifest(signedBad, { at: signedBad.published_at })).has('IDENTITY_TIMEZONE'), JSON.stringify(badTz));
+  }
+});
+
+test('v0.1.2 S1: caracteres invisibles/BiDi/control/Tags se rechazan (FORBIDDEN_CONTROL_CHARS)', () => {
+  const dir = tmp();
+  const { signed } = signedBase(dir);
+  const at = signed.published_at;
+  const cases = [
+    ['ZWSP en summary', (m) => { m.identity.summary += '\u200B'; }],
+    ['BiDi override en name', (m) => { m.identity.name += '\u202E'; }],
+    ['BiDi isolate en description', (m) => { m.capabilities[0].description += '\u2066'; }],
+    ['C0 (BEL) en criteria', (m) => { m.needs[0].criteria += '\u0007'; }],
+    ['C1 (NEL) en location', (m) => { m.identity.location += '\u0085'; }],
+    ['BOM/ZWNBSP en reciprocity_pact', (m) => { m.contact_policy.reciprocity_pact += '\uFEFF'; }],
+    ['Unicode Tag en title', (m) => { m.capabilities[0].title += '\u{E0001}'; }],
+    ['surrogate solitario en summary', (m) => { m.identity.summary += '\uD800'; }],
+  ];
+  for (const [label, mutate] of cases) {
+    const m = structuredClone(signed);
+    mutate(m);
+    assert.ok(codes(validateManifest(m, { at })).has('FORBIDDEN_CONTROL_CHARS'), label);
+  }
+  // También en draft: un borrador con invisibles jamás llegaría a firmarse.
+  const draft = draftBase();
+  draft.identity.summary += '\u200C';
+  assert.ok(codes(validateManifest(draft, { draft: true })).has('FORBIDDEN_CONTROL_CHARS'));
+  // La canonización JCS tampoco acepta surrogates solitarios (sin UTF-8 determinista).
+  assert.throws(() => canonicalStringify({ s: '\uD800' }), /surrogate/);
+});
+
+test('v0.1.2 S2: test-vectors.json fija RFC 8785 (orden UTF-16, escapes, -0) + hash/firma Ed25519', () => {
+  assert.equal(canonicalStringify({ 'á': 1, a: 2 }), '{"a":2,"á":1}');
+  assert.equal(canonicalStringify({ n: -0 }), '{"n":0}');
+  assert.equal(canonicalStringify({ s: 'a"b\\c\nd' }), '{"s":"a\\"b\\\\c\\nd\\u0001"}');
+
+  const data = JSON.parse(readFileSync(join(ROOT, 'test-vectors.json'), 'utf8'));
+  assert.ok(Array.isArray(data.vectors) && data.vectors.length >= 3);
+  const byName = new Map(data.vectors.map((v) => [v.name, v]));
+  for (const required of ['minimal-valid', 'utf8-es', 'tampered-negative']) {
+    assert.ok(byName.has(required), `falta el vector ${required}`);
+  }
+  for (const v of data.vectors) {
+    const payload = structuredClone(v.manifest);
+    payload.trust.manifest_hash = null;
+    payload.trust.signature = null;
+    assert.equal(canonicalStringify(payload), v.canonical, `${v.name}: canonical`);
+    assert.equal(computeManifestHash(v.manifest), v.manifest_hash_hex, `${v.name}: hash`);
+    const verified = verifyManifestHashHex(v.manifest_hash_hex, v.public_key_b64url, v.signature_b64url);
+    if (v.expected_valid) {
+      assert.equal(verified, true, `${v.name}: firma válida`);
+      const res = validateManifest(v.manifest, { at: v.manifest.published_at });
+      assert.equal(res.valid, true, `${v.name}: ${JSON.stringify(res.errors)}`);
+    } else {
+      assert.equal(verified, false, `${v.name}: la firma del original no verifica sobre el contenido alterado`);
+      const res = validateManifest(v.manifest, { at: v.manifest.published_at });
+      assert.equal(res.valid, false);
+      assert.ok(codes(res).has('HASH_MISMATCH') || codes(res).has('SIGNATURE_INVALID'), `${v.name}: ${JSON.stringify(res.errors)}`);
+    }
+  }
+});
+
+test('v0.1.2 S3: kid en trust.key_id/DNS y rotación K1/K2 emparejando primero por kid', () => {
+  const dir = tmp();
+  const { signed } = signedBase(dir);
+  const at = signed.published_at;
+  const pubB64 = signed.trust.public_key.slice('ed25519:'.length);
+  const kid = kidFromPublicKeyB64Url(pubB64);
+  assert.equal(signed.trust.key_id, kid);
+  assert.match(kid, /^[0-9a-f]{16}$/);
+
+  const txt = buildDnsTxtValue(pubB64);
+  assert.ok(txt.includes(`kid=${kid}`), txt);
+  assert.equal(parseDnsTxtValue(txt).kid, kid);
+
+  // keygen imprime el TXT ya con kid=.
+  const kg = run('keygen.js', ['otro.example.com', '--out-dir', join(tmp(), 'keys')]);
+  assert.equal(kg.status, 0, kg.stderr);
+  assert.match(kg.stdout, /kid=[0-9a-f]{16}/);
+
+  // Rotación: K1 ajena (kid/p distintos) + K2 vigente con kid → válido.
+  const k1 = `v=b2b-hm0.1; k=ed25519; kid=${'0'.repeat(16)}; p=AAAA`;
+  assert.equal(validateManifest(signed, { at, dnsTxts: [k1, txt] }).valid, true);
+  // TXT legacy sin kid, p= correcta → válido (retrocompatible).
+  assert.equal(validateManifest(signed, { at, dnsTxt: `v=b2b-hm0.1; k=ed25519; p=${pubB64}` }).valid, true);
+  // p= correcta pero kid explícito de otro slot → DNS_KID_MISMATCH.
+  const wrongSlot = validateManifest(signed, { at, dnsTxt: `v=b2b-hm0.1; k=ed25519; kid=${'0'.repeat(16)}; p=${pubB64}` });
+  assert.ok(codes(wrongSlot).has('DNS_KID_MISMATCH'), JSON.stringify(wrongSlot.errors));
+
+  // key_id adulterado en el manifiesto: no es el kid de la llave embebida.
+  const badKid = structuredClone(signed);
+  badKid.trust.key_id = '0'.repeat(16);
+  assert.ok(codes(validateManifest(badKid, { at })).has('KEY_ID_MISMATCH'));
+  const badFormat = structuredClone(signed);
+  badFormat.trust.key_id = 'XYZ';
+  assert.ok(codes(validateManifest(badFormat, { at })).has('TRUST_KEY_ID_FORMAT'));
+});
+
+test('v0.1.2 S5: proofs[].content_sha256 y captured_at opcionales, validados si están', () => {
+  const dir = tmp();
+  const { key } = signedBase(dir);
+  const pem = readFileSync(key.privatePath, 'utf8');
+  const signWithProof = (patch) => {
+    const m = baseManifest();
+    Object.assign(m.capabilities[0].proofs[0], patch);
+    return applySignature(m, { privateKeyPem: pem });
+  };
+
+  const ok = signWithProof({ content_sha256: '0123456789abcdef'.repeat(4), captured_at: '2026-12-11T15:04:05Z' });
+  assert.equal(validateManifest(ok, { at: ok.published_at }).valid, true);
+  // Sin los opcionales (URL dinámica habitual) también es válido.
+  const plain = signWithProof({});
+  assert.equal(validateManifest(plain, { at: plain.published_at }).valid, true);
+
+  for (const badSha of ['A'.repeat(64), 'abc', `sha256:${'a'.repeat(64)}`]) {
+    const m = signWithProof({ content_sha256: badSha });
+    assert.ok(codes(validateManifest(m, { at: m.published_at })).has('PROOF_CONTENT_SHA256'), badSha);
+  }
+  for (const badAt of ['2026-12-11T15:04:05-03:00', '2026-02-30T15:04:05Z', '2026-12-11']) {
+    const m = signWithProof({ captured_at: badAt });
+    assert.ok(codes(validateManifest(m, { at: m.published_at })).has('PROOF_CAPTURED_AT'), badAt);
+  }
+});
+
+test('v0.1.2 §1.4: schema local y público comparten los topes duros (cuando el público está presente)', (t) => {
+  // En el repo extraído el schema público vive en otro repo: se pasa por
+  // B2B_HM_PUBLIC_SCHEMA o como vecino interno/b2b-handshake.github.io/. Sin el
+  // archivo el test se salta explícitamente (nunca diverge en silencio acá).
+  const publicPath = process.env.B2B_HM_PUBLIC_SCHEMA
+    || join(ROOT, '..', 'b2b-handshake.github.io', 'schema', 'b2b-handshake-0.1.schema.json');
+  if (!existsSync(publicPath)) {
+    t.skip(`schema público no presente en este checkout (${publicPath}); define B2B_HM_PUBLIC_SCHEMA`);
+    return;
+  }
+  const local = JSON.parse(readFileSync(join(ROOT, 'schema', 'b2b-handshake.schema.json'), 'utf8'));
+  const pub = JSON.parse(readFileSync(publicPath, 'utf8'));
+  const get = (o, p) => p.split('.').reduce((acc, k) => acc?.[k], o);
+  const shared = [
+    'properties.needs.maxItems',
+    'properties.capabilities.maxItems',
+    'properties.capabilities.items.properties.proofs.maxItems',
+    'properties.capabilities.items.properties.proofs.items.properties.type.maxLength',
+    'properties.capabilities.items.properties.proofs.items.properties.url.maxLength',
+    'properties.standards.maxItems',
+    'properties.identity.properties.timezone.pattern',
+    'properties.identity.properties.timezone.maxLength',
+    'properties.trust.properties.key_id.pattern',
+    'properties.contact_policy.properties.cadence_limits.properties.max_follow_ups.maximum',
+    'properties.contact_policy.properties.cadence_limits.properties.follow_up_delay_days.maximum',
+    'properties.contact_policy.properties.cadence_limits.properties.rejection_cooldown_days.maximum',
+    '$defs.slug.maxLength',
+    '$defs.safeText120.maxLength',
+    '$defs.safeText160.maxLength',
+    '$defs.safeText240.maxLength',
+    '$defs.safeText280.maxLength',
+    '$defs.safeText120.pattern',
+    '$defs.safeText280.pattern',
+  ];
+  for (const path of shared) {
+    assert.equal(get(local, path), get(pub, path), `${path}: local=${JSON.stringify(get(local, path))} público=${JSON.stringify(get(pub, path))}`);
+  }
+  assert.deepEqual(
+    Object.keys(local.properties.capabilities.items.properties.proofs.items.properties).sort(),
+    Object.keys(pub.properties.capabilities.items.properties.proofs.items.properties).sort(),
+  );
+  assert.equal(local.properties.identity.required.includes('timezone'), false);
+  assert.equal(pub.properties.identity.required.includes('timezone'), false);
+  // Divergencias conocidas y deliberadas (SPEC §5.7): identity.same_as existe solo
+  // en el schema local/herramientas (el público debe reincorporarlo, D1) y el
+  // pattern de contact_channel.path local es más estricto que el público (D2).
+  assert.ok(local.properties.identity.properties.same_as, 'same_as debe seguir en el schema local');
 });

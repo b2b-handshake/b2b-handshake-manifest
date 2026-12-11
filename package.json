@@ -1,6 +1,6 @@
 {
   "name": "b2b-handshake-manifest",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "B2B Handshake Manifest (B2B-HM/0.1): manifiesto público firmado entre empresas para que humanos y agentes de IA se contacten con reglas claras. Cero dependencias.",
   "license": "MIT",
   "type": "module",

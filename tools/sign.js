@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   applySignature,
+  buildDnsTxtValue,
   findPlaceholders,
   formatPreflightSummary,
   summarizePreflight,
@@ -217,6 +218,8 @@ if (opts.historyDir) {
 }
 
 console.log(`manifest_hash: ${signed.trust.manifest_hash}`);
+console.log(`key_id (kid): ${signed.trust.key_id}`);
+console.log(`TXT DNS: _b2b-hm.${signed.identity.domain} → ${buildDnsTxtValue(signed.trust.public_key.slice('ed25519:'.length), signed.trust.key_id)}`);
 console.log(`firmado: ${outPath}`);
 if (promotedFromDraft) {
   console.log(outPath === input

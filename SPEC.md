@@ -37,9 +37,9 @@ El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus n
 | `status` | Modo del documento: `"draft"` (borrador de trabajo, no publicable) o `"published"` (firmado y publicable). Ver §2.1. |
 | `version` | Semver `X.Y.Z` del manifiesto del emisor (no del protocolo). Debe incrementarse en cada publicación. |
 | `published_at` / `expires_at` | Instantes ISO-8601 **con zona explícita**. `expires_at − published_at = 90d` exactos (§5). |
-| `identity` | `name`, `legal_name`, `domain` (hostname), `summary`, `location`, `timezone` (IANA), `languages[]`, `service_scope[]`, y opcional `same_as[]` (máx. 10 URLs `https://` únicas de perfiles oficiales verificables: LinkedIn, Google Business, GitHub, etc.). |
+| `identity` | `name`, `legal_name`, `domain` (hostname), `summary`, `location`, opcional `timezone` (IANA, v0.1.2), `languages[]`, `service_scope[]`, y opcional `same_as[]` (máx. 10 URLs `https://` únicas de perfiles oficiales verificables: LinkedIn, Google Business, GitHub, etc.). |
 | `capabilities[]` | `id` (slug `[a-z0-9-]`), `title`, `description`, `proofs[]` (`{type, url}` HTTPS), `published_since` (`YYYY-MM-DD`). Máx. 5. |
-| `needs[]` | `id` (slug), `status` (`open`/`exploratory`/`paused`/`closed`), `title`, `criteria`. Puede estar vacío. |
+| `needs[]` | `id` (slug), `status` (`open`/`exploratory`/`paused`/`closed`), `title`, `criteria`. Puede estar vacío. Máx. 6 (v0.1.2). |
 | `standards[]` (opcional) | Normativas declaradas verificables: `code`, `category`, `title`, `scope`, `verification` (`automated_web`/`public_record`), `evidence_url` HTTPS. Máx. 10. Ver §5.6. |
 | `contact_channel` | `type: "web_form"`, `path` (y `close_path` opcional para confirmar cierre), rutas relativas al dominio del emisor. |
 | `contact_policy.response_sla_hours` | Horas **hábiles** máximas de respuesta. Entero 1–72. |
@@ -65,11 +65,12 @@ Todo manifiesto lleva el campo raíz requerido `status`, con dos valores:
 
 El hash se calcula sobre la serialización canónica del manifiesto:
 
-- Objetos: claves ordenadas lexicográficamente, recursivamente; sin espacios.
+- Objetos: claves ordenadas lexicográficamente por unidades UTF-16, recursivamente; sin espacios.
 - Arreglos: orden preservado.
-- Primitivos: tal como los serializa JSON (`JSON.stringify`).
+- Strings: escapes mínimos de RFC 8785 §3.2.2 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx` para el resto de C0); el resto viaja sin escapar. Un surrogate solitario se rechaza: no tiene representación UTF-8 determinista entre implementaciones.
+- Números: serialización ECMAScript `Number::toString` (la misma que exige JCS). Para mantener cero dependencias, el schema restringe los valores numéricos a **enteros puros** (sin decimales ni notación exponente): en ese subconjunto, la canonización de esta implementación y JCS coinciden byte a byte.
 - Codificación: UTF-8.
-- Alineación con **JCS (RFC 8785)**: misma ordenación de claves y serialización de strings/números. Para mantener cero dependencias, el schema restringe los valores numéricos a **enteros puros** (sin decimales ni notación exponente): en ese subconjunto, la canonización de esta implementación y JCS coinciden byte a byte.
+- **JCS (RFC 8785) estricto (v0.1.2)**: la implementación de referencia (`canonicalStringify`) es byte-equivalente a JCS para todo el subconjunto que admite el schema. La equivalencia queda fijada por vectores reproducibles en **`test-vectors.json`** (raíz del paquete: manifiesto mínimo, manifiesto con UTF-8/español y caso negativo por tampering de 1 carácter, cada uno con su JSON canónico exacto, `manifest_hash` y firma esperados) para que verificadores en Python/Go/Rust validen contra los mismos bytes.
 
 Ejemplo: `{"b":1,"a":2}` se canoniza a `{"a":2,"b":1}`. Dos documentos que solo difieren en el orden de claves producen el mismo hash.
 
@@ -80,7 +81,7 @@ payload            = manifiesto con trust.manifest_hash = null y trust.signature
 manifest_hash      = "sha256:" + hex( SHA-256( canonical(payload) ) )
 ```
 
-Todo lo demás —incluidos `trust.public_key` y `trust.previous_hash`— forma parte del contenido hasheado. Cambiar cualquier byte del contenido (salvo hash/firma) invalida el `manifest_hash` resultante.
+Todo lo demás —incluidos `trust.public_key`, `trust.key_id` (v0.1.2) y `trust.previous_hash`— forma parte del contenido hasheado. Cambiar cualquier byte del contenido (salvo hash/firma) invalida el `manifest_hash` resultante.
 
 ### 3.3 Firma
 
@@ -98,10 +99,11 @@ El prefijo de dominio (`b2b-hm-v0.1:`, constante `SIGN_DOMAIN_PREFIX` en `tools/
 - El emisor publica además un registro TXT en `_b2b-hm.<dominio>` con el valor exacto:
 
 ```
-v=b2b-hm0.1; k=ed25519; p=<base64url SPKI DER>
+v=b2b-hm0.1; k=ed25519; kid=<16 hex>; p=<base64url SPKI DER>
 ```
 
 (sin el prefijo `ed25519:` dentro del TXT). `tools/keygen.js` imprime este valor; quien lo carga en DNS es el emisor, porque solo el dueño del dominio puede hacerlo. El TXT demuestra control del dominio *además* de la llave: un manifiesto firmado con una llave que no aparece en el DNS del dominio declarado no es verificable.
+- **`kid` (v0.1.2)**: identificador determinista de la llave = primeros 16 caracteres hex del SHA-256 de los bytes de la llave pública. Es opcional y retrocompatible: `sign.js` lo estampa en `trust.key_id` al firmar y `keygen.js` lo incluye en el TXT sugerido; un manifiesto sin `key_id` y un TXT sin `kid=` siguen siendo válidos (el match va por `p=`). Cuando `trust.key_id` está presente, debe coincidir con el `kid` calculado desde `trust.public_key` (`KEY_ID_MISMATCH`) y el match DNS empareja primero por `kid` (§8, `DNS_KID_MISMATCH`).
 
 ### 3.5 Verificación (resumen)
 
@@ -159,8 +161,11 @@ Un manifiesto es válido solo si cumple **todas** estas reglas. Los códigos cor
 ### 5.7 Forma estricta y tamaño
 
 - **R13 — `additionalProperties: false` exigido:** el validador rechaza claves desconocidas en **todos** los niveles del manifiesto (raíz, `identity`, `capabilities[]`, `proofs[]`, `needs[]`, `standards[]`, `contact_channel`, `contact_policy`, `allowed_intents`, `cadence_limits`, `governance`, `trust` y `peer_attestations[]`), en sincronía exacta con el JSON Schema. Un campo firmado desconocido es superficie de prompt-injection o abuso de contexto para agentes que consumen manifiestos ajenos: lo que no está en el protocolo no viaja firmado. (`UNKNOWN_FIELD`; en `standards[]` se conserva `STANDARD_FIELD`)
-- **R14 — Tamaño acotado:** el manifiesto serializado no puede superar **64 KB** (tope alineado con la descarga acotada de la Skill Nivel 2/Radar), ningún string «largo» (`identity.summary`, `capabilities[].description`, `needs[].criteria`, `standards[].scope`, `contact_policy.reciprocity_pact`) puede superar **1000 caracteres**, ningún string corto (títulos, nombres, `business_hours`, ítems de `languages`/`service_scope`, `proofs[].type`) puede superar **256 caracteres**, y `identity.languages`/`service_scope` admiten máximo **20** elementos. Los mismos topes están en el JSON Schema (`maxLength`/`maxItems`); validador y schema no pueden divergir. (`MANIFEST_TOO_LARGE`, `STRING_TOO_LONG`)
+- **R14 — Tamaño acotado (v0.1.2):** el manifiesto serializado no puede superar **16 KB exactos (16384 bytes UTF-8)**, tope único alineado con la descarga acotada de la Skill Nivel 2/Radar. Topes por campo («safeText», en sincronía exacta con el JSON Schema local y el público): `identity.name`/`location` ≤120, `identity.legal_name` ≤160, `identity.summary` y `contact_policy.reciprocity_pact` ≤280, títulos ≤120, `capabilities[].description`/`needs[].criteria`/`standards[].scope` ≤240, `business_hours` ≤120, `proofs[].type` ≤48, URLs de evidencia ≤512, `contact_channel.path`/`close_path` ≤128, slugs ≤64. Listas: `capabilities` ≤5, **`needs` ≤6**, `proofs[]` ≤5 por capacidad, `identity.languages`/`service_scope` ≤10 (idiomas de 2–16 caracteres), `standards` ≤10. Cadencia: `max_follow_ups` ≤10, `follow_up_delay_days` ≤90, `rejection_cooldown_days` ≤365. Validador y schema no pueden divergir: hay un test de sincronía de estos topes compartidos contra el schema público (§1.4 del artefacto v0.1.2; divergencias conocidas y deliberadas: `identity.same_as` solo en el schema local/herramientas —el público debe reincorporarlo— y el `pattern` de `contact_channel.path` del schema local, más estricto que el público). (`MANIFEST_TOO_LARGE`, `STRING_TOO_LONG`, `NEEDS_MAX`, `PROOFS_MAX`, `POLICY_CADENCE`)
 - **R15 — Rutas de contacto sin open-redirect:** `contact_channel.path` y `close_path` parten con `/`, **nunca** con `//` (URL protocol-relative: el navegador/agente saldría a otro origen) y no contienen whitespace, caracteres de control ni backslash. (`CONTACT_CHANNEL_PATH`)
+- **R16 — Sin Unicode invisible (v0.1.2, anti prompt-injection):** ningún string fuera de `trust` puede contener controles C0/C1 (`U+0000–U+001F`, `U+007F–U+009F`), Zero-Width (`U+200B–U+200F`, `U+FEFF`), BiDi overrides/isolates (`U+202A–U+202E`, `U+2060–U+206F`), Unicode Tags (`U+E0000–U+E007F`) ni surrogates solitarios. Son invisibles para humanos y manipulables contra agentes que consumen el manifiesto: no tienen ningún uso legítimo en texto libre declarado. (`FORBIDDEN_CONTROL_CHARS`)
+- **R17 — `kid` y match DNS por slot (v0.1.2):** `trust.key_id`, si está, es el `kid` real de `trust.public_key` (§3.4). Con `key_id` presente, un TXT con `kid=` explícito distinto nunca calza aunque su `p=` coincida; un TXT sin `kid=` calza por `p=` (legacy). (`TRUST_KEY_ID_FORMAT`, `KEY_ID_MISMATCH`, `DNS_KID_MISMATCH`)
+- **R18 — Opcionales de integridad y zona (v0.1.2):** `proofs[]` admite `content_sha256` (64 hex minúsculas, para evidencias estáticas/PDF) y `captured_at` (ISO-8601 UTC con `Z` y fecha real) sin exigirlos para URLs dinámicas. `identity.timezone` es opcional; si está, debe ser una zona IANA válida (`America/Santiago`) para desambiguar el SLA de 72h hábiles. (`PROOF_CONTENT_SHA256`, `PROOF_CAPTURED_AT`, `IDENTITY_TIMEZONE`)
 
 > Alcance honesto: R4/R5 solo son verificables contra el historial que el verificador tenga a mano (manifiesto previo y/o snapshots públicos del emisor). Un emisor que publica su historial completo (§4) hace estas reglas auditables por terceros; sin historial, rigen como compromiso declarado.
 
@@ -177,7 +182,7 @@ https://<dominio>/.well-known/b2b-history/<hash-hex>.json
 - Solo se publica un manifiesto `status: "published"` ya firmado (salida de `sign.js --approve`); un `draft` nunca llega a `/.well-known/` (§2.1), y un verificador que descargue un `/.well-known/b2b-handshake.json` con `status: "draft"` lo descarta como `DRAFT_NOT_PUBLISHED` (y como `STATUS_INVALID` si el `status` falta o no es `draft`/`published`).
 - El manifiesto vigente se sirve como `application/json`.
 - Los snapshots de historial son inmutables: un hash dado nunca cambia de contenido.
-- La página declarada en `contact_channel.path` (p. ej. `/b2b`) explica la oferta y la política en lenguaje humano; el manifiesto es su versión legible por máquinas. El formulario y su anti-spam son responsabilidad de cada sitio, fuera del alcance de este protocolo.
+- La página declarada en `contact_channel.path` (p. ej. `/b2b`) explica la oferta y la política en lenguaje humano; el manifiesto es su versión legible por máquinas. El formulario y su anti-spam son responsabilidad de cada sitio, fuera del alcance de este protocolo. La implementación web de referencia de Baitolab (`notify-b2b-handshake`, v0.1.2) aplica además: rate-limit 5/h por IP y 3/día por dominio remitente (429 + `Retry-After`), honeypot con descarte silencioso, body ≤8 KB, texto plano sanitizado, `sender_domain` opcional para una futura verificación RFC-0002 y **cero auto-reply** a direcciones no verificadas criptográficamente (anti-backscatter: el único destino del correo interno es la bandeja del emisor).
 
 ## 7. Herramientas de referencia
 
@@ -197,7 +202,7 @@ Códigos de salida: `0` válido (o pre-vuelo mostrado, en `sign --dry-run`) · `
 3. Publica un manifiesto nuevo (`version` incrementada, `previous_hash` encadenado al anterior) firmado con la llave nueva; conserva los snapshots históricos tal cual (verifican contra su llave y el TXT de su época vía historial).
 4. Revoca/destruye la privada antigua según tu política de custodia; nunca la publiques «por transparencia»: transparencia aquí = historial público, no llaves privadas.
 
-**Verificación tardía en rotación:** el verificador confía en la llave nueva `K2` vía el TXT DNS vigente, comprueba que `K2` firma el manifiesto actual (que sella el `previous_hash` de la cadena) y valida los snapshots históricos contra la `public_key` **contenida en cada snapshot encadenado** — no exige que la llave de cada época siga publicada en DNS. Como opción de transición suave, durante 7–30 días pueden coexistir dos registros TXT en `_b2b-hm.<dominio>` (el de `K1` y el de `K2`); un verificador conforme acepta el manifiesto si algún TXT coincide con su `public_key` y la cadena valida. La implementación de referencia (`validate.js --dns`, `validateManifest` con `dnsTxts`) exige exactamente eso: contrasta **todos** los registros TXT y acepta si al menos uno es `v=b2b-hm0.1; k=ed25519` con `p=` igual a la `public_key` del manifiesto.
+**Verificación tardía en rotación:** el verificador confía en la llave nueva `K2` vía el TXT DNS vigente, comprueba que `K2` firma el manifiesto actual (que sella el `previous_hash` de la cadena) y valida los snapshots históricos contra la `public_key` **contenida en cada snapshot encadenado** — no exige que la llave de cada época siga publicada en DNS. Como opción de transición suave, durante 7–30 días pueden coexistir dos registros TXT en `_b2b-hm.<dominio>` (el de `K1` y el de `K2`); un verificador conforme acepta el manifiesto si algún TXT coincide con su `public_key` y la cadena valida. La implementación de referencia (`validate.js --dns`, `validateManifest` con `dnsTxts`) exige exactamente eso: contrasta **todos** los registros TXT y acepta si al menos uno es `v=b2b-hm0.1; k=ed25519` con `p=` igual a la `public_key` del manifiesto. Desde v0.1.2, si el manifiesto trae `trust.key_id`, el match va primero por `kid` (R17): el registro del slot correcto es el que lleva ese `kid=`; un `p=` correcto bajo otro `kid=` explícito es `DNS_KID_MISMATCH`, no un match.
 
 ## 9. Seguridad y privacidad
 

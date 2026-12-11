@@ -1,0 +1,264 @@
+{
+  "$comment": "Vectores RFC 8785 (JCS) + Ed25519 para B2B-HM/0.1 v0.1.2. Llave de prueba desechable derivada de semilla fija en el generador de tests (Ed25519 determinista): válido solo para verificar canonicalización, hash y firma. canonical = canonicalStringify(manifest con trust.manifest_hash=null y trust.signature=null); manifest_hash_hex = SHA-256(canonical); firma sobre \"b2b-hm-v0.1:<manifest_hash_hex>\".",
+  "vectors": [
+    {
+      "name": "minimal-valid",
+      "manifest": {
+        "protocol": "B2B-HM/0.1",
+        "status": "published",
+        "version": "1.0.0",
+        "published_at": "2026-12-10T17:15:00-03:00",
+        "expires_at": "2027-03-10T17:15:00-03:00",
+        "identity": {
+          "name": "Ejemplo",
+          "legal_name": "Ejemplo SpA",
+          "domain": "example.com",
+          "summary": "Empresa de ejemplo para vectores de prueba.",
+          "location": "Santiago, Chile",
+          "timezone": "America/Santiago",
+          "languages": [
+            "es"
+          ],
+          "service_scope": [
+            "Chile"
+          ]
+        },
+        "capabilities": [
+          {
+            "id": "servicio-a",
+            "title": "Servicio A",
+            "description": "Capacidad de ejemplo.",
+            "proofs": [
+              {
+                "type": "website",
+                "url": "https://example.com/a"
+              }
+            ],
+            "published_since": "2026-12-10"
+          }
+        ],
+        "needs": [
+          {
+            "id": "socios",
+            "status": "open",
+            "title": "Buscamos socios",
+            "criteria": "Operación activa."
+          }
+        ],
+        "contact_channel": {
+          "type": "web_form",
+          "path": "/b2b",
+          "close_path": "/b2b/close"
+        },
+        "contact_policy": {
+          "response_sla_hours": 24,
+          "business_hours": "Mon-Fri 09:00-18:00",
+          "allowed_intents": {
+            "active_need_response": true,
+            "contextual_pitch": true,
+            "partnership_inquiry": true,
+            "newsletters_and_marketing": false
+          },
+          "cadence_limits": {
+            "max_follow_ups": 1,
+            "follow_up_delay_days": 7,
+            "rejection_cooldown_days": 90
+          },
+          "reciprocity_pact": "Respondemos dentro del SLA declarado."
+        },
+        "governance": {
+          "capability_lock_days": 30,
+          "relisting_cooldown_days": 180
+        },
+        "trust": {
+          "dns_verification_host": "_b2b-hm.example.com",
+          "public_key": "ed25519:MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc",
+          "manifest_hash": "sha256:12142f8ebaf95437579ab82834acd259624bfe33a060b5ece37cb396a807741c",
+          "previous_hash": null,
+          "signature": "ed25519:pmShdBDZ5P0wSGTINT3K7ONwm9-MraDxS9zM9dVwlZJ6n_SL4zFlnzf1Cm-DrybSGchWWH_e22hW478bpNQ9DA",
+          "peer_attestations": [],
+          "key_id": "a37e081a04d7e924"
+        }
+      },
+      "canonical": "{\"capabilities\":[{\"description\":\"Capacidad de ejemplo.\",\"id\":\"servicio-a\",\"proofs\":[{\"type\":\"website\",\"url\":\"https://example.com/a\"}],\"published_since\":\"2026-12-10\",\"title\":\"Servicio A\"}],\"contact_channel\":{\"close_path\":\"/b2b/close\",\"path\":\"/b2b\",\"type\":\"web_form\"},\"contact_policy\":{\"allowed_intents\":{\"active_need_response\":true,\"contextual_pitch\":true,\"newsletters_and_marketing\":false,\"partnership_inquiry\":true},\"business_hours\":\"Mon-Fri 09:00-18:00\",\"cadence_limits\":{\"follow_up_delay_days\":7,\"max_follow_ups\":1,\"rejection_cooldown_days\":90},\"reciprocity_pact\":\"Respondemos dentro del SLA declarado.\",\"response_sla_hours\":24},\"expires_at\":\"2027-03-10T17:15:00-03:00\",\"governance\":{\"capability_lock_days\":30,\"relisting_cooldown_days\":180},\"identity\":{\"domain\":\"example.com\",\"languages\":[\"es\"],\"legal_name\":\"Ejemplo SpA\",\"location\":\"Santiago, Chile\",\"name\":\"Ejemplo\",\"service_scope\":[\"Chile\"],\"summary\":\"Empresa de ejemplo para vectores de prueba.\",\"timezone\":\"America/Santiago\"},\"needs\":[{\"criteria\":\"Operación activa.\",\"id\":\"socios\",\"status\":\"open\",\"title\":\"Buscamos socios\"}],\"protocol\":\"B2B-HM/0.1\",\"published_at\":\"2026-12-10T17:15:00-03:00\",\"status\":\"published\",\"trust\":{\"dns_verification_host\":\"_b2b-hm.example.com\",\"key_id\":\"a37e081a04d7e924\",\"manifest_hash\":null,\"peer_attestations\":[],\"previous_hash\":null,\"public_key\":\"ed25519:MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc\",\"signature\":null},\"version\":\"1.0.0\"}",
+      "manifest_hash_hex": "12142f8ebaf95437579ab82834acd259624bfe33a060b5ece37cb396a807741c",
+      "public_key_b64url": "MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc",
+      "signature_b64url": "pmShdBDZ5P0wSGTINT3K7ONwm9-MraDxS9zM9dVwlZJ6n_SL4zFlnzf1Cm-DrybSGchWWH_e22hW478bpNQ9DA",
+      "signing_input": "b2b-hm-v0.1:12142f8ebaf95437579ab82834acd259624bfe33a060b5ece37cb396a807741c",
+      "expected_valid": true
+    },
+    {
+      "name": "utf8-es",
+      "manifest": {
+        "protocol": "B2B-HM/0.1",
+        "status": "published",
+        "version": "1.0.0",
+        "published_at": "2026-12-10T17:15:00-03:00",
+        "expires_at": "2027-03-10T17:15:00-03:00",
+        "identity": {
+          "name": "Compañía Ándina",
+          "legal_name": "Compañía Ándina SpA",
+          "domain": "andina.example",
+          "summary": "Integración, logística y datos para la región 🚀",
+          "location": "Bogotá, Colombia",
+          "timezone": "America/Bogota",
+          "languages": [
+            "es"
+          ],
+          "service_scope": [
+            "Colombia"
+          ]
+        },
+        "capabilities": [
+          {
+            "id": "integracion",
+            "title": "Integración de sistemas",
+            "description": "Conectamos tiendas, bodegas y ERPs sin fricción.",
+            "proofs": [
+              {
+                "type": "website",
+                "url": "https://andina.example/integracion"
+              }
+            ],
+            "published_since": "2026-12-10"
+          }
+        ],
+        "needs": [
+          {
+            "id": "socios",
+            "status": "open",
+            "title": "Buscamos socios",
+            "criteria": "Operación activa."
+          }
+        ],
+        "contact_channel": {
+          "type": "web_form",
+          "path": "/b2b",
+          "close_path": "/b2b/close"
+        },
+        "contact_policy": {
+          "response_sla_hours": 24,
+          "business_hours": "Mon-Fri 09:00-18:00",
+          "allowed_intents": {
+            "active_need_response": true,
+            "contextual_pitch": true,
+            "partnership_inquiry": true,
+            "newsletters_and_marketing": false
+          },
+          "cadence_limits": {
+            "max_follow_ups": 1,
+            "follow_up_delay_days": 7,
+            "rejection_cooldown_days": 90
+          },
+          "reciprocity_pact": "Respondemos dentro del SLA declarado."
+        },
+        "governance": {
+          "capability_lock_days": 30,
+          "relisting_cooldown_days": 180
+        },
+        "trust": {
+          "dns_verification_host": "_b2b-hm.andina.example",
+          "public_key": "ed25519:MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc",
+          "manifest_hash": "sha256:f2c9a2c7d1b6969603a77733ba3a9e52a0661923648dffce87f3012cc03fa627",
+          "previous_hash": null,
+          "signature": "ed25519:GHRhyAWWdi4FPRgEwhBcEId8wpyumu383J0eSgziP_WrYqkRSWXdrci_4nFlBsyGx2GoZ8pxZLrmEeE6ow_lCg",
+          "peer_attestations": [],
+          "key_id": "a37e081a04d7e924"
+        }
+      },
+      "canonical": "{\"capabilities\":[{\"description\":\"Conectamos tiendas, bodegas y ERPs sin fricción.\",\"id\":\"integracion\",\"proofs\":[{\"type\":\"website\",\"url\":\"https://andina.example/integracion\"}],\"published_since\":\"2026-12-10\",\"title\":\"Integración de sistemas\"}],\"contact_channel\":{\"close_path\":\"/b2b/close\",\"path\":\"/b2b\",\"type\":\"web_form\"},\"contact_policy\":{\"allowed_intents\":{\"active_need_response\":true,\"contextual_pitch\":true,\"newsletters_and_marketing\":false,\"partnership_inquiry\":true},\"business_hours\":\"Mon-Fri 09:00-18:00\",\"cadence_limits\":{\"follow_up_delay_days\":7,\"max_follow_ups\":1,\"rejection_cooldown_days\":90},\"reciprocity_pact\":\"Respondemos dentro del SLA declarado.\",\"response_sla_hours\":24},\"expires_at\":\"2027-03-10T17:15:00-03:00\",\"governance\":{\"capability_lock_days\":30,\"relisting_cooldown_days\":180},\"identity\":{\"domain\":\"andina.example\",\"languages\":[\"es\"],\"legal_name\":\"Compañía Ándina SpA\",\"location\":\"Bogotá, Colombia\",\"name\":\"Compañía Ándina\",\"service_scope\":[\"Colombia\"],\"summary\":\"Integración, logística y datos para la región 🚀\",\"timezone\":\"America/Bogota\"},\"needs\":[{\"criteria\":\"Operación activa.\",\"id\":\"socios\",\"status\":\"open\",\"title\":\"Buscamos socios\"}],\"protocol\":\"B2B-HM/0.1\",\"published_at\":\"2026-12-10T17:15:00-03:00\",\"status\":\"published\",\"trust\":{\"dns_verification_host\":\"_b2b-hm.andina.example\",\"key_id\":\"a37e081a04d7e924\",\"manifest_hash\":null,\"peer_attestations\":[],\"previous_hash\":null,\"public_key\":\"ed25519:MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc\",\"signature\":null},\"version\":\"1.0.0\"}",
+      "manifest_hash_hex": "f2c9a2c7d1b6969603a77733ba3a9e52a0661923648dffce87f3012cc03fa627",
+      "public_key_b64url": "MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc",
+      "signature_b64url": "GHRhyAWWdi4FPRgEwhBcEId8wpyumu383J0eSgziP_WrYqkRSWXdrci_4nFlBsyGx2GoZ8pxZLrmEeE6ow_lCg",
+      "signing_input": "b2b-hm-v0.1:f2c9a2c7d1b6969603a77733ba3a9e52a0661923648dffce87f3012cc03fa627",
+      "expected_valid": true
+    },
+    {
+      "name": "tampered-negative",
+      "manifest": {
+        "protocol": "B2B-HM/0.1",
+        "status": "published",
+        "version": "1.0.0",
+        "published_at": "2026-12-10T17:15:00-03:00",
+        "expires_at": "2027-03-10T17:15:00-03:00",
+        "identity": {
+          "name": "Ejemplo",
+          "legal_name": "Ejemplo SpA",
+          "domain": "example.com",
+          "summary": "Empresa de ejemplo para vectores de prueba.",
+          "location": "Santiago, Chile",
+          "timezone": "America/Santiago",
+          "languages": [
+            "es"
+          ],
+          "service_scope": [
+            "Chile"
+          ]
+        },
+        "capabilities": [
+          {
+            "id": "servicio-a",
+            "title": "Servicio X",
+            "description": "Capacidad de ejemplo.",
+            "proofs": [
+              {
+                "type": "website",
+                "url": "https://example.com/a"
+              }
+            ],
+            "published_since": "2026-12-10"
+          }
+        ],
+        "needs": [
+          {
+            "id": "socios",
+            "status": "open",
+            "title": "Buscamos socios",
+            "criteria": "Operación activa."
+          }
+        ],
+        "contact_channel": {
+          "type": "web_form",
+          "path": "/b2b",
+          "close_path": "/b2b/close"
+        },
+        "contact_policy": {
+          "response_sla_hours": 24,
+          "business_hours": "Mon-Fri 09:00-18:00",
+          "allowed_intents": {
+            "active_need_response": true,
+            "contextual_pitch": true,
+            "partnership_inquiry": true,
+            "newsletters_and_marketing": false
+          },
+          "cadence_limits": {
+            "max_follow_ups": 1,
+            "follow_up_delay_days": 7,
+            "rejection_cooldown_days": 90
+          },
+          "reciprocity_pact": "Respondemos dentro del SLA declarado."
+        },
+        "governance": {
+          "capability_lock_days": 30,
+          "relisting_cooldown_days": 180
+        },
+        "trust": {
+          "dns_verification_host": "_b2b-hm.example.com",
+          "public_key": "ed25519:MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc",
+          "manifest_hash": "sha256:12142f8ebaf95437579ab82834acd259624bfe33a060b5ece37cb396a807741c",
+          "previous_hash": null,
+          "signature": "ed25519:pmShdBDZ5P0wSGTINT3K7ONwm9-MraDxS9zM9dVwlZJ6n_SL4zFlnzf1Cm-DrybSGchWWH_e22hW478bpNQ9DA",
+          "peer_attestations": [],
+          "key_id": "a37e081a04d7e924"
+        }
+      },
+      "canonical": "{\"capabilities\":[{\"description\":\"Capacidad de ejemplo.\",\"id\":\"servicio-a\",\"proofs\":[{\"type\":\"website\",\"url\":\"https://example.com/a\"}],\"published_since\":\"2026-12-10\",\"title\":\"Servicio X\"}],\"contact_channel\":{\"close_path\":\"/b2b/close\",\"path\":\"/b2b\",\"type\":\"web_form\"},\"contact_policy\":{\"allowed_intents\":{\"active_need_response\":true,\"contextual_pitch\":true,\"newsletters_and_marketing\":false,\"partnership_inquiry\":true},\"business_hours\":\"Mon-Fri 09:00-18:00\",\"cadence_limits\":{\"follow_up_delay_days\":7,\"max_follow_ups\":1,\"rejection_cooldown_days\":90},\"reciprocity_pact\":\"Respondemos dentro del SLA declarado.\",\"response_sla_hours\":24},\"expires_at\":\"2027-03-10T17:15:00-03:00\",\"governance\":{\"capability_lock_days\":30,\"relisting_cooldown_days\":180},\"identity\":{\"domain\":\"example.com\",\"languages\":[\"es\"],\"legal_name\":\"Ejemplo SpA\",\"location\":\"Santiago, Chile\",\"name\":\"Ejemplo\",\"service_scope\":[\"Chile\"],\"summary\":\"Empresa de ejemplo para vectores de prueba.\",\"timezone\":\"America/Santiago\"},\"needs\":[{\"criteria\":\"Operación activa.\",\"id\":\"socios\",\"status\":\"open\",\"title\":\"Buscamos socios\"}],\"protocol\":\"B2B-HM/0.1\",\"published_at\":\"2026-12-10T17:15:00-03:00\",\"status\":\"published\",\"trust\":{\"dns_verification_host\":\"_b2b-hm.example.com\",\"key_id\":\"a37e081a04d7e924\",\"manifest_hash\":null,\"peer_attestations\":[],\"previous_hash\":null,\"public_key\":\"ed25519:MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc\",\"signature\":null},\"version\":\"1.0.0\"}",
+      "manifest_hash_hex": "da422647e40002636de6c54427b12777a045c7cc8380a9fcb18a8eb3c594d257",
+      "public_key_b64url": "MCowBQYDK2VwAyEAgRtEysJcmE05s4hIrB0ltZsy8HZNO2rw50-zRMFXLpc",
+      "signature_b64url": "pmShdBDZ5P0wSGTINT3K7ONwm9-MraDxS9zM9dVwlZJ6n_SL4zFlnzf1Cm-DrybSGchWWH_e22hW478bpNQ9DA",
+      "signing_input": "b2b-hm-v0.1:da422647e40002636de6c54427b12777a045c7cc8380a9fcb18a8eb3c594d257",
+      "expected_valid": false,
+      "tamper": "capabilities[0].title: \"Servicio A\" -> \"Servicio X\" (1 carácter); manifest_hash/signature quedan los del vector minimal-valid"
+    }
+  ]
+}
