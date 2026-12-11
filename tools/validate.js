@@ -16,7 +16,13 @@ function usage() {
                En este modo --dns/--previous/--history no aplican (relojes inactivos).
   --previous   manifiesto firmado anterior (cadena previous_hash + lock 30d)
   --history    archivo JSON de historial con removed_capabilities (cooldown 180d)
-  --dns        consulta el TXT _b2b-hm.<dominio> y lo compara con trust.public_key
+  --dns        consulta los TXT _b2b-hm.<dominio> y los compara con trust.public_key
+               (en rotación pueden coexistir K1 y K2: basta que uno coincida, SPEC §8).
+               Sin --dns la salida dice explícitamente "identidad NO autenticada":
+               una firma local válida no prueba control del dominio.
+  --origin-host <host>
+               exige que el hostname de origen (o el host de una URL https://)
+               coincida exactamente con identity.domain del manifiesto
   --at         fecha ISO de validación (default: ahora) — útil para tests y re-firmas
   --json       salida JSON para agentes
 
@@ -25,7 +31,7 @@ Exit codes: 0 válido · 1 inválido (reglas duras) · 2 error de uso/lectura`);
 
 const args = process.argv.slice(2);
 let input = null;
-const opts = { previous: null, history: null, dns: false, at: undefined, json: false, draft: false };
+const opts = { previous: null, history: null, dns: false, at: undefined, json: false, draft: false, originHost: undefined };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   const next = () => {
@@ -36,6 +42,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--previous') opts.previous = next();
   else if (a === '--history') opts.history = next();
   else if (a === '--at') opts.at = next();
+  else if (a === '--origin-host') opts.originHost = next();
+  else if (a.startsWith('--origin-host=')) opts.originHost = a.slice('--origin-host='.length);
   else if (a === '--draft') opts.draft = true;
   else if (a === '--dns') opts.dns = true;
   else if (a === '--json') opts.json = true;
@@ -66,14 +74,23 @@ if (opts.history) {
   else { console.error('--history: formato no reconocido (se espera arreglo, {snapshots:[...]} o {history:[...]})'); process.exit(2); }
 }
 
-let dnsTxt;
+function originHostFrom(value) {
+  const v = String(value).trim();
+  if (v.includes('://')) {
+    try { return new URL(v).hostname; } catch { return v; }
+  }
+  return v.split('/')[0].split(':')[0];
+}
+
+let dnsTxts;
 let dnsError = null;
+let dnsVerified = false;
 if (opts.dns && !opts.draft) {
   const host = manifest?.trust?.dns_verification_host ?? `_b2b-hm.${manifest?.identity?.domain ?? ''}`;
   try {
     const records = await resolveTxt(host);
-    const joined = records.map((chunks) => chunks.join(''));
-    dnsTxt = joined.find((r) => r.includes('v=b2b-hm')) ?? joined[0];
+    dnsTxts = records.map((chunks) => chunks.join(''));
+    if (dnsTxts.length === 0) dnsError = `no se encontraron registros TXT en ${host}`;
   } catch (e) {
     dnsError = `no se pudo resolver el TXT ${host} (${e.code ?? e.message})`;
   }
@@ -84,10 +101,20 @@ const result = validateManifest(manifest, {
   ...(opts.at !== undefined ? { at: opts.at } : {}),
   ...(previous ? { previous } : {}),
   history,
-  ...(dnsTxt ? { dnsTxt } : {}),
+  ...(dnsTxts ? { dnsTxts } : {}),
+  ...(opts.originHost !== undefined ? { originHost: originHostFrom(opts.originHost) } : {}),
 });
 if (dnsError) result.errors.push({ code: 'DNS_LOOKUP_FAILED', message: dnsError });
 result.valid = result.errors.length === 0;
+dnsVerified = opts.dns && !opts.draft && !dnsError && result.valid;
+// Sin --dns, firma+hash solo prueban consistencia interna: la identidad NO está
+// autenticada. Se dice explícitamente (SPEC §9) en vez de un "✓ válido" ambiguo.
+if (!opts.dns && !opts.draft) {
+  result.warnings.push({
+    code: 'DNS_NOT_VERIFIED',
+    message: 'sin --dns no se contrastó el TXT _b2b-hm.<dominio>: la firma es localmente válida pero la identidad NO está autenticada (cualquiera puede autofirmar un manifiesto)',
+  });
+}
 
 if (opts.json) {
   console.log(JSON.stringify({
@@ -96,14 +123,19 @@ if (opts.json) {
     mode: opts.draft ? 'draft' : 'published',
     status: manifest?.status ?? null,
     manifest_hash: manifest?.trust?.manifest_hash ?? null,
+    dns_verified: dnsVerified,
+    origin_host: opts.originHost !== undefined ? originHostFrom(opts.originHost) : null,
     errors: result.errors,
     warnings: result.warnings,
   }, null, 2));
 } else if (result.valid && opts.draft) {
   console.log(`✓ válido como borrador (draft, no publicable): ${input}`);
   for (const w of result.warnings) console.log(`  ⚠ [${w.code}] ${w.message}`);
+} else if (result.valid && opts.dns) {
+  console.log(`✓ válido (B2B-HM/0.1) [DNS verificado]: ${manifest.trust.manifest_hash}`);
+  for (const w of result.warnings) console.log(`  ⚠ [${w.code}] ${w.message}`);
 } else if (result.valid) {
-  console.log(`✓ válido (B2B-HM/0.1): ${manifest.trust.manifest_hash}`);
+  console.log(`✓ firma local válida (SIN verificación DNS — identidad NO autenticada): ${manifest.trust.manifest_hash}`);
   for (const w of result.warnings) console.log(`  ⚠ [${w.code}] ${w.message}`);
 } else {
   console.log(`✗ inválido: ${input}`);

@@ -29,7 +29,7 @@ El objetivo es reducir incertidumbre y contacto no calificado entre empresas: un
 
 ## 2. Modelo de datos
 
-El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus niveles. La definición campo a campo es el JSON Schema del repo; esta sección resume la semántica:
+El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus niveles, **exigido por el validador de referencia en cada nivel** (`UNKNOWN_FIELD`; en `standards`, `STANDARD_FIELD`) y no solo declarado en el schema (§5.7). La definición campo a campo es el JSON Schema del repo; esta sección resume la semántica:
 
 | Campo | Semántica |
 |---|---|
@@ -138,7 +138,7 @@ Un manifiesto es válido solo si cumple **todas** estas reglas. Los códigos cor
 
 ### 5.3 Vigencia
 
-- **R6 — TTL 90d:** `expires_at` es exactamente `published_at + 90 días` (comparación de instantes). Pasado `expires_at`, el manifiesto está **expirado** y no debe usarse hasta re-firmar. (`TTL_NOT_90D`, `EXPIRED`)
+- **R6 — TTL 90d:** `expires_at` es exactamente `published_at + 90 días` (comparación de instantes). Pasado `expires_at`, el manifiesto está **expirado** y no debe usarse hasta re-firmar. Además, `published_at` no puede estar en el futuro respecto del instante de validación más allá de una tolerancia de **5 minutos** por desfase de reloj: sin esto, un emisor firmaría con `published_at` en 2030 y eludiría el TTL por años. (`TTL_NOT_90D`, `EXPIRED`, `PUBLISHED_IN_FUTURE`)
 - **R7 — Gobernanza declarada:** `governance.capability_lock_days = 30` y `relisting_cooldown_days = 180` siempre. (`GOVERNANCE_LOCK`, `GOVERNANCE_COOLDOWN`)
 
 ### 5.4 Política de contacto
@@ -149,12 +149,18 @@ Un manifiesto es válido solo si cumple **todas** estas reglas. Los códigos cor
 
 - **R9 — Hash:** `trust.manifest_hash` coincide con el recomputado (§3.2). (`HASH_MISMATCH`)
 - **R10 — Cadena:** `trust.previous_hash` referencia el `manifest_hash` previo cuando se valida contra historial. (`PREVIOUS_HASH_MISMATCH`)
-- **R11 — Firma:** `trust.signature` verifica contra `trust.public_key` (§3.3) y, si se consulta DNS, la llave coincide con el TXT `_b2b-hm.<dominio>`. (`SIGNATURE_INVALID`, `DNS_MISMATCH`, `DNS_LOOKUP_FAILED`)
+- **R11 — Firma:** `trust.signature` verifica contra `trust.public_key` (§3.3) y, si se consulta DNS, la llave coincide con **alguno** de los TXT `_b2b-hm.<dominio>` publicados (en rotación pueden coexistir K1 y K2, §8: basta que uno coincida). Sin consulta DNS, el resultado es solo una *firma local válida* y el verificador de referencia lo dice explícitamente (`DNS_NOT_VERIFIED`: identidad **no** autenticada, porque cualquiera puede autofirmar); nunca se presenta como identidad verificada. Si el verificador conoce el origen de descarga (p. ej. la URL `/.well-known/...`), puede exigir que su hostname coincida exactamente con `identity.domain` (`ORIGIN_MISMATCH`); esto ataca la suplantación por espejo, no reemplaza al anclaje DNS. (`SIGNATURE_INVALID`, `DNS_MISMATCH`, `DNS_LOOKUP_FAILED`, `DNS_NOT_VERIFIED`, `ORIGIN_MISMATCH`)
 
 ### 5.6 Estándares declarados
 
 - **R12 — `standards` (opcional):** máximo 10 entradas; `code` slug (`[a-z0-9-.]`), `category` dentro de `accessibility|security|privacy|inclusion|sustainability|open_source`, `verification` dentro de `automated_web|public_record`, y `evidence_url` HTTPS válida sin placeholders. (`STANDARDS_MAX`, `STANDARD_CODE`, `STANDARD_CATEGORY`, `STANDARD_VERIFICATION`, `STANDARD_EVIDENCE_URL`, `STANDARD_FIELD`)
 - Declarar un estándar **no lo certifica**: la marca de verificación en vivo la otorgan rutinas de auditoría externas (Skill Nivel 2, `audit-standards`), nunca el propio manifiesto — cultura de listas blancas: premia lo verificado, no castiga lo no verificado.
+
+### 5.7 Forma estricta y tamaño
+
+- **R13 — `additionalProperties: false` exigido:** el validador rechaza claves desconocidas en **todos** los niveles del manifiesto (raíz, `identity`, `capabilities[]`, `proofs[]`, `needs[]`, `standards[]`, `contact_channel`, `contact_policy`, `allowed_intents`, `cadence_limits`, `governance`, `trust` y `peer_attestations[]`), en sincronía exacta con el JSON Schema. Un campo firmado desconocido es superficie de prompt-injection o abuso de contexto para agentes que consumen manifiestos ajenos: lo que no está en el protocolo no viaja firmado. (`UNKNOWN_FIELD`; en `standards[]` se conserva `STANDARD_FIELD`)
+- **R14 — Tamaño acotado:** el manifiesto serializado no puede superar **64 KB** (tope alineado con la descarga acotada de la Skill Nivel 2/Radar), ningún string «largo» (`identity.summary`, `capabilities[].description`, `needs[].criteria`, `standards[].scope`, `contact_policy.reciprocity_pact`) puede superar **1000 caracteres**, ningún string corto (títulos, nombres, `business_hours`, ítems de `languages`/`service_scope`, `proofs[].type`) puede superar **256 caracteres**, y `identity.languages`/`service_scope` admiten máximo **20** elementos. Los mismos topes están en el JSON Schema (`maxLength`/`maxItems`); validador y schema no pueden divergir. (`MANIFEST_TOO_LARGE`, `STRING_TOO_LONG`)
+- **R15 — Rutas de contacto sin open-redirect:** `contact_channel.path` y `close_path` parten con `/`, **nunca** con `//` (URL protocol-relative: el navegador/agente saldría a otro origen) y no contienen whitespace, caracteres de control ni backslash. (`CONTACT_CHANNEL_PATH`)
 
 > Alcance honesto: R4/R5 solo son verificables contra el historial que el verificador tenga a mano (manifiesto previo y/o snapshots públicos del emisor). Un emisor que publica su historial completo (§4) hace estas reglas auditables por terceros; sin historial, rigen como compromiso declarado.
 
@@ -177,10 +183,10 @@ https://<dominio>/.well-known/b2b-history/<hash-hex>.json
 
 | Herramienta | Uso |
 |---|---|
-| `node tools/keygen.js <dominio> [--out-dir <dir>] [--force]` | Genera el par Ed25519 (privada 0600, fuera del repo) e imprime host y valor del TXT DNS. |
+| `node tools/keygen.js <dominio> [--out-dir <dir>] [--force]` | Genera el par Ed25519 (privada 0600, directorio 0700) e imprime host y valor del TXT DNS. **Default fuera del repo:** `~/.config/b2b-hm/keys` (o `$XDG_CONFIG_HOME/b2b-hm/keys`); si un `--out-dir` explícito cae dentro del directorio actual, advierte que la privada nunca debe versionarse. |
 | `node tools/sign.js <manifiesto.json> --key <privada.pem> [--previous <prev.json>] [--out <salida>] [--history-dir <dir>] [--at <ISO>] [--approve]` | Fija `public_key`, refresca `published_at`/`expires_at` (+90d) al instante de firma (default: ahora; `--at` solo para tests determinísticos y valida contra ese instante), encadena `previous_hash`, calcula hash y firma, dejando el resultado en `status: "published"`. Falla cerrado ante placeholders o reglas duras incumplidas. Si la entrada es `draft`, exige `--approve` (promoción explícita); sin él muestra el pre-vuelo y no firma nada, y al promover sin `--out` escribe el hermano `b2b-handshake.json` dejando intacta la fuente draft. Con `--history-dir` guarda snapshot y actualiza el changelog hermano (con eventos de capacidad agregada/retirada). |
 | `node tools/sign.js <manifiesto.json> --dry-run [--previous <prev.json>]` | Pre-vuelo sin firmar ni escribir (no requiere `--key`): identidad, SLA, canal `/b2b`, capacidades que entran al lock de 30d y retiros que entran al cooldown de 180d contra `--previous`, estado de `needs`, bloque `standards` (alerta si está vacío) y bloqueos pendientes. |
-| `node tools/validate.js <manifiesto.json> [--previous <prev.json>] [--history <historial.json>] [--dns] [--at <ISO>] [--json] [--draft]` | Valida estructura y reglas duras en modo estricto (exige `status: "published"`; un draft se rechaza con `DRAFT_NOT_PUBLISHED` y un `status` ausente/inválido con `STATUS_INVALID`); `--dns` contrasta el TXT; `--at` fija el instante de validación (tests/re-firmas). Con `--draft` valida un borrador `status: "draft"` sin exigir firma/hash/expiración, con warnings de pre-vuelo (§2.1). |
+| `node tools/validate.js <manifiesto.json> [--previous <prev.json>] [--history <historial.json>] [--dns] [--origin-host <host\|URL>] [--at <ISO>] [--json] [--draft]` | Valida estructura y reglas duras en modo estricto (exige `status: "published"`; un draft se rechaza con `DRAFT_NOT_PUBLISHED` y un `status` ausente/inválido con `STATUS_INVALID`); `--dns` contrasta **todos** los TXT `_b2b-hm.<dominio>` (basta un match en rotación, §8) y sin ese flag la salida advierte `DNS_NOT_VERIFIED` (identidad no autenticada); `--origin-host` exige coincidencia exacta del hostname de origen con `identity.domain`; `--at` fija el instante de validación (tests/re-firmas). Con `--draft` valida un borrador `status: "draft"` sin exigir firma/hash/expiración, con warnings de pre-vuelo (§2.1). |
 
 Códigos de salida: `0` válido (o pre-vuelo mostrado, en `sign --dry-run`) · `1` inválido · `2` error de uso/lectura.
 
@@ -191,13 +197,13 @@ Códigos de salida: `0` válido (o pre-vuelo mostrado, en `sign --dry-run`) · `
 3. Publica un manifiesto nuevo (`version` incrementada, `previous_hash` encadenado al anterior) firmado con la llave nueva; conserva los snapshots históricos tal cual (verifican contra su llave y el TXT de su época vía historial).
 4. Revoca/destruye la privada antigua según tu política de custodia; nunca la publiques «por transparencia»: transparencia aquí = historial público, no llaves privadas.
 
-**Verificación tardía en rotación:** el verificador confía en la llave nueva `K2` vía el TXT DNS vigente, comprueba que `K2` firma el manifiesto actual (que sella el `previous_hash` de la cadena) y valida los snapshots históricos contra la `public_key` **contenida en cada snapshot encadenado** — no exige que la llave de cada época siga publicada en DNS. Como opción de transición suave, durante 7–30 días pueden coexistir dos registros TXT en `_b2b-hm.<dominio>` (el de `K1` y el de `K2`); un verificador conforme acepta el manifiesto si algún TXT coincide con su `public_key` y la cadena valida. La implementación de referencia acepta un TXT vigente a la vez.
+**Verificación tardía en rotación:** el verificador confía en la llave nueva `K2` vía el TXT DNS vigente, comprueba que `K2` firma el manifiesto actual (que sella el `previous_hash` de la cadena) y valida los snapshots históricos contra la `public_key` **contenida en cada snapshot encadenado** — no exige que la llave de cada época siga publicada en DNS. Como opción de transición suave, durante 7–30 días pueden coexistir dos registros TXT en `_b2b-hm.<dominio>` (el de `K1` y el de `K2`); un verificador conforme acepta el manifiesto si algún TXT coincide con su `public_key` y la cadena valida. La implementación de referencia (`validate.js --dns`, `validateManifest` con `dnsTxts`) exige exactamente eso: contrasta **todos** los registros TXT y acepta si al menos uno es `v=b2b-hm0.1; k=ed25519` con `p=` igual a la `public_key` del manifiesto.
 
 ## 9. Seguridad y privacidad
 
-- **Custodia:** la privada vive fuera de cualquier repo, con permisos restrictivos (0600) y respaldo cifrado offline. Quien la tenga firma como tu dominio.
+- **Custodia:** la privada vive fuera de cualquier repo, con permisos restrictivos (0600, directorio 0700) y respaldo cifrado offline. Quien la tenga firma como tu dominio. `keygen.js` escribe por defecto en `~/.config/b2b-hm/keys` (fuera del CWD) y advierte si un `--out-dir` explícito cae dentro del directorio actual. **Passphrase evaluada y diferida en v0.1.1:** cifrar la PEM en disco exige también una vía de descifrado al firmar (`sign.js` debería pedirla de una variable de entorno, jamás del chat) y duplica v0.1.2 de riesgo de lock-out; la mitigación vigente es 0600 + 0700 + fuera del repo + respaldo cifrado offline del emisor.
 - **El manifiesto es público:** no incluyas datos personales ni secretos; `contact_policy` y `identity` deben ser seguros de mostrar a cualquiera.
-- **Verificación degradada:** si el TXT DNS no resuelve, el verificador puede aceptar firma+hash como evidencia débil y decirlo explícitamente; nunca debe presentar una verificación DNS fallida como exitosa.
+- **Verificación degradada:** si el TXT DNS no resuelve —o si simplemente no se consultó—, el verificador puede aceptar firma+hash como evidencia débil y decirlo explícitamente (`DNS_NOT_VERIFIED`); nunca debe presentar una verificación DNS omitida o fallida como exitosa. Lo mismo aplica al origen: un manifiesto descargado de un host distinto de `identity.domain` se reporta (`ORIGIN_MISMATCH`), no se confía en silencio.
 - **Sin asesoría legal:** el protocolo ordena declaraciones y compromisos técnicos entre empresas; no certifica cumplimiento legal ni solvencia del emisor.
 
 ## 10. Agentes

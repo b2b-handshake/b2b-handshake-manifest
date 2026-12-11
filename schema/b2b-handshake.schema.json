@@ -30,19 +30,19 @@
       "additionalProperties": false,
       "required": ["name", "legal_name", "domain", "summary", "location", "timezone", "languages", "service_scope"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "legal_name": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "legal_name": { "type": "string", "minLength": 1, "maxLength": 256 },
         "domain": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" },
-        "summary": { "type": "string", "minLength": 1 },
-        "location": { "type": "string", "minLength": 1 },
-        "timezone": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 256 },
         "languages": {
-          "type": "array", "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "type": "array", "minItems": 1, "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
         },
         "service_scope": {
-          "type": "array", "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "type": "array", "minItems": 1, "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
         }
       }
     },
@@ -56,8 +56,8 @@
         "required": ["id", "title", "description", "proofs", "published_since"],
         "properties": {
           "id": { "$ref": "#/$defs/slug" },
-          "title": { "type": "string", "minLength": 1 },
-          "description": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
           "proofs": {
             "type": "array",
             "minItems": 1,
@@ -66,7 +66,7 @@
               "additionalProperties": false,
               "required": ["type", "url"],
               "properties": {
-                "type": { "type": "string", "minLength": 1 },
+                "type": { "type": "string", "minLength": 1, "maxLength": 256 },
                 "url": { "type": "string", "pattern": "^https://[^\\s]+$" }
               }
             }
@@ -84,8 +84,8 @@
         "properties": {
           "id": { "$ref": "#/$defs/slug" },
           "status": { "type": "string", "enum": ["open", "exploratory", "paused", "closed"] },
-          "title": { "type": "string", "minLength": 1 },
-          "criteria": { "type": "string", "minLength": 1 }
+          "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "criteria": { "type": "string", "minLength": 1, "maxLength": 1000 }
         }
       }
     },
@@ -99,8 +99,8 @@
         "properties": {
           "code": { "type": "string", "pattern": "^[a-z0-9]+([-.][a-z0-9]+)*$" },
           "category": { "type": "string", "enum": ["accessibility", "security", "privacy", "inclusion", "sustainability", "open_source"] },
-          "title": { "type": "string", "minLength": 1 },
-          "scope": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "scope": { "type": "string", "minLength": 1, "maxLength": 1000 },
           "verification": { "type": "string", "enum": ["automated_web", "public_record"] },
           "evidence_url": { "type": "string", "pattern": "^https://[^\\s]+$" }
         }
@@ -112,8 +112,8 @@
       "required": ["type", "path"],
       "properties": {
         "type": { "const": "web_form" },
-        "path": { "type": "string", "pattern": "^/" },
-        "close_path": { "type": "string", "pattern": "^/" }
+        "path": { "type": "string", "pattern": "^/(?!/)[^\\s\\u0000-\\u001f\\u007f\\\\]*$" },
+        "close_path": { "type": "string", "pattern": "^/(?!/)[^\\s\\u0000-\\u001f\\u007f\\\\]*$" }
       }
     },
     "contact_policy": {
@@ -122,7 +122,7 @@
       "required": ["response_sla_hours", "business_hours", "allowed_intents", "cadence_limits", "reciprocity_pact"],
       "properties": {
         "response_sla_hours": { "type": "integer", "minimum": 1, "maximum": 72 },
-        "business_hours": { "type": "string", "minLength": 1 },
+        "business_hours": { "type": "string", "minLength": 1, "maxLength": 256 },
         "allowed_intents": {
           "type": "object",
           "additionalProperties": false,
@@ -144,7 +144,7 @@
             "rejection_cooldown_days": { "type": "integer", "minimum": 0 }
           }
         },
-        "reciprocity_pact": { "type": "string", "minLength": 1 }
+        "reciprocity_pact": { "type": "string", "minLength": 1, "maxLength": 1000 }
       }
     },
     "governance": {

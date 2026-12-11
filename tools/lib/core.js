@@ -21,6 +21,13 @@ export const MANIFEST_STATUSES = ['draft', 'published'];
 export const MAX_STANDARDS_ENTRIES = 10;
 export const STANDARD_CATEGORIES = ['accessibility', 'security', 'privacy', 'inclusion', 'sustainability', 'open_source'];
 export const STANDARD_VERIFICATIONS = ['automated_web', 'public_record'];
+// Hardening v0.1.1 (SPEC §5.7): tamaño total, topes de strings y tolerancia de reloj
+// para rechazar published_at en el futuro sin castigar desfases menores de reloj.
+export const MAX_MANIFEST_BYTES = 64 * 1024;
+export const MAX_LONG_STRING_CHARS = 1000;
+export const MAX_SHORT_STRING_CHARS = 256;
+export const MAX_IDENTITY_LIST_ITEMS = 20;
+export const PUBLISHED_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 const DAY_MS = 86_400_000;
 export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -74,7 +81,37 @@ export function publicKeyB64UrlFromPublicPem(publicKeyPem) {
 }
 
 export function parsePublicKeyB64Url(b64url) {
-  return createPublicKey({ key: Buffer.from(b64url, 'base64url'), format: 'der', type: 'spki' });
+  const key = createPublicKey({ key: Buffer.from(b64url, 'base64url'), format: 'der', type: 'spki' });
+  if (key.asymmetricKeyType !== 'ed25519') {
+    throw new TypeError(`llave pública SPKI no es Ed25519 (asymmetricKeyType: ${key.asymmetricKeyType ?? 'desconocido'})`);
+  }
+  return key;
+}
+
+/** Parsea un valor TXT DNS `v=b2b-hm0.1; k=ed25519; p=<b64url>` a campos (SPEC §3.4). */
+export function parseDnsTxtValue(txt) {
+  if (typeof txt !== 'string') return null;
+  const fields = {};
+  for (const seg of txt.split(';')) {
+    const [k, ...rest] = seg.split('=');
+    if (k && rest.length) fields[k.trim()] = rest.join('=').trim();
+  }
+  return fields;
+}
+
+/** Normaliza un host para comparar orígenes: minúsculas y sin punto final (raíz DNS). */
+export function normalizeHost(host) {
+  if (typeof host !== 'string') return null;
+  const h = host.trim().toLowerCase().replace(/\.$/, '');
+  return h.length > 0 ? h : null;
+}
+
+/** Ruta de contacto válida: parte con `/`, no es protocol-relative (`//`) y sin whitespace/control/backslash. */
+export function isValidContactPath(p) {
+  return typeof p === 'string'
+    && p.startsWith('/')
+    && !p.startsWith('//')
+    && !/[\s\\\u0000-\u001f\u007f]/.test(p);
 }
 
 /** Firma Ed25519 sobre "<dominio>:<hex ASCII>" del manifest_hash (SPEC §3.3). */
@@ -284,8 +321,12 @@ const wholeDaysBetween = (fromMs, toMs) => Math.floor((toMs - fromMs) / DAY_MS);
 
 /**
  * Valida un manifiesto contra las reglas duras de B2B-HM/0.1 (SPEC §5).
- * options: { at?: Date|number|string, previous?: manifiesto, history?: snapshot[], dnsTxt?: string, draft?: boolean }
+ * options: { at?, previous?, history?, dnsTxt?: string, dnsTxts?: string[], originHost?: string, draft?: boolean }
  * history: snapshots con removed_capabilities: [{ id, removed_at }] para el cooldown de 180d.
+ * dnsTxts: registros TXT en transición/doble publicación durante rotación (SPEC §8):
+ * basta que uno coincida con trust.public_key (tiene precedencia sobre dnsTxt).
+ * originHost: hostname del origen desde donde se descargó el manifiesto; si se
+ * entrega, debe coincidir exactamente con identity.domain (ORIGIN_MISMATCH).
  * draft: true valida un borrador de trabajo (SPEC §2.1): exige status "draft", omite
  * firma/hash/TTL/lock/cooldown/DNS y degrada placeholders, standards ausente y proofs
  * genéricos a warnings informativos no bloqueantes.
@@ -301,6 +342,28 @@ export function validateManifest(manifest, options = {}) {
   if (!isPlainObject(manifest)) {
     return { valid: false, errors: [{ code: 'NOT_OBJECT', message: 'el manifiesto debe ser un objeto JSON' }], warnings };
   }
+
+  // Forma estricta (SPEC §5.7): additionalProperties:false en todos los niveles,
+  // con el mismo allow-list que el JSON Schema. Un campo desconocido firmado es
+  // superficie de prompt-injection/bloat para agentes que consumes el manifiesto.
+  const checkUnknownFields = (obj, allowed, path) => {
+    if (!isPlainObject(obj)) return;
+    for (const k of Object.keys(obj)) {
+      if (!allowed.includes(k)) err('UNKNOWN_FIELD', `${path}.${k} no está permitido (additionalProperties: false)`);
+    }
+  };
+  const checkStringLength = (value, path, max) => {
+    if (typeof value === 'string' && value.length > max) {
+      err('STRING_TOO_LONG', `${path} supera el máximo de ${max} caracteres (recibidos: ${value.length})`);
+    }
+  };
+  checkUnknownFields(manifest, ['protocol', 'status', 'version', 'published_at', 'expires_at', 'identity', 'capabilities', 'needs', 'standards', 'contact_channel', 'contact_policy', 'governance', 'trust'], '$');
+  try {
+    const bytes = Buffer.byteLength(JSON.stringify(manifest), 'utf8');
+    if (bytes > MAX_MANIFEST_BYTES) {
+      err('MANIFEST_TOO_LARGE', `el manifiesto serializado supera el máximo de ${MAX_MANIFEST_BYTES} bytes (recibidos: ${bytes})`);
+    }
+  } catch { /* valores no serializables: el resto de las reglas ya los reporta */ }
 
   const draft = options.draft === true;
   if (draft) {
@@ -333,9 +396,15 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const identity = isPlainObject(manifest.identity) ? manifest.identity : {};
+  checkUnknownFields(identity, ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone', 'languages', 'service_scope'], 'identity');
   for (const field of ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone']) {
     if (!nonEmptyString(identity[field])) err('IDENTITY_FIELD', `identity.${field} es obligatorio y no puede estar vacío`);
   }
+  checkStringLength(identity.name, 'identity.name', MAX_SHORT_STRING_CHARS);
+  checkStringLength(identity.legal_name, 'identity.legal_name', MAX_SHORT_STRING_CHARS);
+  checkStringLength(identity.summary, 'identity.summary', MAX_LONG_STRING_CHARS);
+  checkStringLength(identity.location, 'identity.location', MAX_SHORT_STRING_CHARS);
+  checkStringLength(identity.timezone, 'identity.timezone', MAX_SHORT_STRING_CHARS);
   const domainOk = typeof identity.domain === 'string' && HOSTNAME_RE.test(identity.domain);
   if (typeof identity.domain === 'string' && identity.domain && !domainOk) {
     err('IDENTITY_DOMAIN', `identity.domain no es un hostname válido: "${identity.domain}"`);
@@ -343,6 +412,18 @@ export function validateManifest(manifest, options = {}) {
   for (const field of ['languages', 'service_scope']) {
     if (!Array.isArray(identity[field]) || identity[field].length === 0 || !identity[field].every(nonEmptyString)) {
       err('IDENTITY_FIELD', `identity.${field} debe ser un arreglo no vacío de strings`);
+    } else {
+      if (identity[field].length > MAX_IDENTITY_LIST_ITEMS) {
+        err('IDENTITY_FIELD', `identity.${field} admite máximo ${MAX_IDENTITY_LIST_ITEMS} elementos (recibidos: ${identity[field].length})`);
+      }
+      identity[field].forEach((item, idx) => checkStringLength(item, `identity.${field}[${idx}]`, MAX_SHORT_STRING_CHARS));
+    }
+  }
+  if (options.originHost !== undefined && options.originHost !== null && typeof identity.domain === 'string' && identity.domain) {
+    const origin = normalizeHost(options.originHost);
+    const declared = normalizeHost(identity.domain);
+    if (origin !== declared) {
+      err('ORIGIN_MISMATCH', `el origen declarado "${options.originHost}" no coincide con identity.domain="${identity.domain}" (manifiesto servido desde un host ajeno al emisor)`);
     }
   }
 
@@ -355,6 +436,11 @@ export function validateManifest(manifest, options = {}) {
   if (!draft && !Number.isNaN(publishedMs) && !Number.isNaN(expiresMs)) {
     if (expiresMs - publishedMs !== MANIFEST_TTL_DAYS * DAY_MS) {
       err('TTL_NOT_90D', `expires_at debe ser exactamente published_at + ${MANIFEST_TTL_DAYS}d (TTL trimestral)`);
+    }
+    // Un published_at futuro extendería la vigencia años más allá del TTL de 90d:
+    // se tolera solo el desfase de reloj (5 min), no una fecha de publicación futura.
+    if (!Number.isNaN(atMs) && publishedMs > atMs + PUBLISHED_FUTURE_TOLERANCE_MS) {
+      err('PUBLISHED_IN_FUTURE', `published_at (${manifest.published_at}) está en el futuro respecto del instante de validación (tolerancia ${PUBLISHED_FUTURE_TOLERANCE_MS / 60000} min por desfase de reloj)`);
     }
     if (!Number.isNaN(atMs) && atMs > expiresMs) err('EXPIRED', `manifiesto expirado el ${manifest.expires_at}; requiere re-firma trimestral`);
     if (!Number.isNaN(atMs) && atMs <= expiresMs && expiresMs - atMs < 14 * DAY_MS) {
@@ -374,16 +460,21 @@ export function validateManifest(manifest, options = {}) {
     capabilities.forEach((cap, i) => {
       const at = `capabilities[${i}]`;
       if (!isPlainObject(cap)) return err('CAPABILITY_INVALID', `${at} debe ser un objeto`);
+      checkUnknownFields(cap, ['id', 'title', 'description', 'proofs', 'published_since'], at);
       if (typeof cap.id !== 'string' || !SLUG_RE.test(cap.id)) err('CAPABILITY_ID', `${at}.id debe ser slug [a-z0-9-]`);
       else if (seen.has(cap.id)) err('CAPABILITY_ID_DUPLICATE', `${at}.id duplicado: "${cap.id}"`);
       else seen.add(cap.id);
       if (!nonEmptyString(cap.title)) err('CAPABILITY_FIELD', `${at}.title es obligatorio`);
+      checkStringLength(cap.title, `${at}.title`, MAX_SHORT_STRING_CHARS);
       if (!nonEmptyString(cap.description)) err('CAPABILITY_FIELD', `${at}.description es obligatoria`);
+      checkStringLength(cap.description, `${at}.description`, MAX_LONG_STRING_CHARS);
       if (!Array.isArray(cap.proofs) || cap.proofs.length === 0) {
         err('PROOF_MISSING', `${at}.proofs exige al menos 1 enlace de evidencia verificable`);
       } else {
         cap.proofs.forEach((proof, j) => {
+          if (isPlainObject(proof)) checkUnknownFields(proof, ['type', 'url'], `${at}.proofs[${j}]`);
           if (!isPlainObject(proof) || !nonEmptyString(proof.type)) err('PROOF_TYPE', `${at}.proofs[${j}].type es obligatorio`);
+          else checkStringLength(proof.type, `${at}.proofs[${j}].type`, MAX_SHORT_STRING_CHARS);
           let url = null;
           try { url = new URL(proof?.url); } catch { url = null; }
           if (!url || url.protocol !== 'https:') err('PROOF_NOT_HTTPS', `${at}.proofs[${j}].url debe ser una URL https:// válida`);
@@ -402,13 +493,17 @@ export function validateManifest(manifest, options = {}) {
   } else {
     const seen = new Set();
     manifest.needs.forEach((need, i) => {
-      if (!isPlainObject(need)) return err('NEED_INVALID', `needs[${i}] debe ser un objeto`);
-      if (typeof need.id !== 'string' || !SLUG_RE.test(need.id)) err('NEED_ID', `needs[${i}].id debe ser slug [a-z0-9-]`);
-      else if (seen.has(need.id)) err('NEED_ID_DUPLICATE', `needs[${i}].id duplicado: "${need.id}"`);
+      const at = `needs[${i}]`;
+      if (!isPlainObject(need)) return err('NEED_INVALID', `${at} debe ser un objeto`);
+      checkUnknownFields(need, ['id', 'status', 'title', 'criteria'], at);
+      if (typeof need.id !== 'string' || !SLUG_RE.test(need.id)) err('NEED_ID', `${at}.id debe ser slug [a-z0-9-]`);
+      else if (seen.has(need.id)) err('NEED_ID_DUPLICATE', `${at}.id duplicado: "${need.id}"`);
       else seen.add(need.id);
-      if (!NEED_STATUSES.includes(need.status)) err('NEED_STATUS', `needs[${i}].status debe ser uno de ${NEED_STATUSES.join('/')}`);
-      if (!nonEmptyString(need.title)) err('NEED_FIELD', `needs[${i}].title es obligatorio`);
-      if (!nonEmptyString(need.criteria)) err('NEED_FIELD', `needs[${i}].criteria es obligatorio`);
+      if (!NEED_STATUSES.includes(need.status)) err('NEED_STATUS', `${at}.status debe ser uno de ${NEED_STATUSES.join('/')}`);
+      if (!nonEmptyString(need.title)) err('NEED_FIELD', `${at}.title es obligatorio`);
+      checkStringLength(need.title, `${at}.title`, MAX_SHORT_STRING_CHARS);
+      if (!nonEmptyString(need.criteria)) err('NEED_FIELD', `${at}.criteria es obligatorio`);
+      checkStringLength(need.criteria, `${at}.criteria`, MAX_LONG_STRING_CHARS);
     });
   }
 
@@ -434,7 +529,9 @@ export function validateManifest(manifest, options = {}) {
           err('STANDARD_CATEGORY', `${at}.category debe ser uno de ${STANDARD_CATEGORIES.join('/')}`);
         }
         if (!nonEmptyString(std.title)) err('STANDARD_FIELD', `${at}.title es obligatorio`);
+        checkStringLength(std.title, `${at}.title`, MAX_SHORT_STRING_CHARS);
         if (!nonEmptyString(std.scope)) err('STANDARD_FIELD', `${at}.scope es obligatorio`);
+        checkStringLength(std.scope, `${at}.scope`, MAX_LONG_STRING_CHARS);
         if (!STANDARD_VERIFICATIONS.includes(std.verification)) {
           err('STANDARD_VERIFICATION', `${at}.verification debe ser "automated_web" o "public_record"`);
         }
@@ -446,13 +543,15 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const channel = isPlainObject(manifest.contact_channel) ? manifest.contact_channel : {};
+  checkUnknownFields(channel, ['type', 'path', 'close_path'], 'contact_channel');
   if (channel.type !== 'web_form') err('CONTACT_CHANNEL_TYPE', 'contact_channel.type debe ser "web_form" en B2B-HM/0.1');
-  if (typeof channel.path !== 'string' || !channel.path.startsWith('/')) err('CONTACT_CHANNEL_PATH', 'contact_channel.path debe partir con /');
-  if (channel.close_path !== undefined && (typeof channel.close_path !== 'string' || !channel.close_path.startsWith('/'))) {
-    err('CONTACT_CHANNEL_PATH', 'contact_channel.close_path debe partir con /');
+  if (!isValidContactPath(channel.path)) err('CONTACT_CHANNEL_PATH', 'contact_channel.path debe partir con /, no empezar con // (protocol-relative) y sin whitespace/control/backslash');
+  if (channel.close_path !== undefined && !isValidContactPath(channel.close_path)) {
+    err('CONTACT_CHANNEL_PATH', 'contact_channel.close_path debe partir con /, no empezar con // (protocol-relative) y sin whitespace/control/backslash');
   }
 
   const policy = isPlainObject(manifest.contact_policy) ? manifest.contact_policy : {};
+  checkUnknownFields(policy, ['response_sla_hours', 'business_hours', 'allowed_intents', 'cadence_limits', 'reciprocity_pact'], 'contact_policy');
   if (!Number.isInteger(policy.response_sla_hours)) {
     err('SLA_INVALID', 'contact_policy.response_sla_hours debe ser un entero de horas hábiles');
   } else if (policy.response_sla_hours > MAX_RESPONSE_SLA_HOURS) {
@@ -461,17 +560,22 @@ export function validateManifest(manifest, options = {}) {
     err('SLA_INVALID', 'response_sla_hours debe ser >= 1');
   }
   if (!nonEmptyString(policy.business_hours)) err('POLICY_FIELD', 'contact_policy.business_hours es obligatorio');
+  checkStringLength(policy.business_hours, 'contact_policy.business_hours', MAX_SHORT_STRING_CHARS);
   if (!nonEmptyString(policy.reciprocity_pact)) err('POLICY_FIELD', 'contact_policy.reciprocity_pact es obligatorio');
+  checkStringLength(policy.reciprocity_pact, 'contact_policy.reciprocity_pact', MAX_LONG_STRING_CHARS);
   const intents = isPlainObject(policy.allowed_intents) ? policy.allowed_intents : {};
+  checkUnknownFields(intents, ['active_need_response', 'contextual_pitch', 'partnership_inquiry', 'newsletters_and_marketing'], 'contact_policy.allowed_intents');
   for (const key of ['active_need_response', 'contextual_pitch', 'partnership_inquiry', 'newsletters_and_marketing']) {
     if (typeof intents[key] !== 'boolean') err('POLICY_INTENT', `contact_policy.allowed_intents.${key} debe ser boolean`);
   }
   const cadence = isPlainObject(policy.cadence_limits) ? policy.cadence_limits : {};
+  checkUnknownFields(cadence, ['max_follow_ups', 'follow_up_delay_days', 'rejection_cooldown_days'], 'contact_policy.cadence_limits');
   for (const key of ['max_follow_ups', 'follow_up_delay_days', 'rejection_cooldown_days']) {
     if (!Number.isInteger(cadence[key]) || cadence[key] < 0) err('POLICY_CADENCE', `contact_policy.cadence_limits.${key} debe ser entero >= 0`);
   }
 
   const governance = isPlainObject(manifest.governance) ? manifest.governance : {};
+  checkUnknownFields(governance, ['capability_lock_days', 'relisting_cooldown_days'], 'governance');
   if (governance.capability_lock_days !== CAPABILITY_LOCK_DAYS) {
     err('GOVERNANCE_LOCK', `governance.capability_lock_days debe ser ${CAPABILITY_LOCK_DAYS} en B2B-HM/0.1`);
   }
@@ -480,6 +584,7 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const trust = isPlainObject(manifest.trust) ? manifest.trust : {};
+  checkUnknownFields(trust, ['dns_verification_host', 'public_key', 'manifest_hash', 'previous_hash', 'signature', 'peer_attestations'], 'trust');
   // En draft, trust.manifest_hash / trust.signature / trust.public_key pueden ser null
   // (sin firma ni hash sellado todavía, SPEC §2.1): se omite toda la verificación
   // criptográfica y de formatos de trust. En published se exige todo, como siempre.
@@ -512,6 +617,12 @@ export function validateManifest(manifest, options = {}) {
     }
   }
   if (!Array.isArray(trust.peer_attestations)) err('PEER_ATTESTATIONS', 'trust.peer_attestations debe ser un arreglo (vacío si aún no tienes atestaciones)');
+  else {
+    trust.peer_attestations.forEach((entry, i) => {
+      if (!isPlainObject(entry)) err('PEER_ATTESTATIONS', `trust.peer_attestations[${i}] debe ser un objeto`);
+      else checkUnknownFields(entry, ['domain', 'manifest_hash', 'signature'], `trust.peer_attestations[${i}]`);
+    });
+  }
 
   // Lock de 30d: contra el manifiesto previo no se puede retirar ni alterar una capacidad antes de tiempo.
   const previous = isPlainObject(options.previous) ? options.previous : null;
@@ -569,16 +680,27 @@ export function validateManifest(manifest, options = {}) {
     }
   }
 
-  if (!draft && typeof options.dnsTxt === 'string' && options.dnsTxt.length > 0) {
-    const fields = {};
-    for (const seg of options.dnsTxt.split(';')) {
-      const [k, ...rest] = seg.split('=');
-      if (k && rest.length) fields[k.trim()] = rest.join('=').trim();
+  const dnsRecords = !draft
+    ? (Array.isArray(options.dnsTxts) && options.dnsTxts.length > 0
+      ? options.dnsTxts.filter((r) => typeof r === 'string' && r.length > 0)
+      : (typeof options.dnsTxt === 'string' && options.dnsTxt.length > 0 ? [options.dnsTxt] : []))
+    : [];
+  if (dnsRecords.length > 0) {
+    // Rotación suave (SPEC §8): pueden coexistir K1 y K2; basta UN registro conforme.
+    const parsed = dnsRecords.map((txt) => parseDnsTxtValue(txt));
+    const candidates = parsed.filter((f) => f && (f.v === DNS_TXT_VERSION || String(f.v ?? '').startsWith('b2b-hm')));
+    const matches = (f) => f && f.v === DNS_TXT_VERSION && f.k === 'ed25519' && f.p && (!pubB64 || f.p === pubB64);
+    if (!candidates.some(matches)) {
+      if (candidates.length === 0) {
+        err('DNS_VERSION', `TXT DNS: se esperaba v=${DNS_TXT_VERSION}`);
+      } else if (!candidates.some((f) => f.p)) {
+        err('DNS_KEY_MISSING', 'TXT DNS sin parámetro p=<llave pública>');
+      } else if (!candidates.some((f) => f.v === DNS_TXT_VERSION && f.k === 'ed25519')) {
+        err('DNS_ALGO', 'TXT DNS: se esperaba k=ed25519');
+      } else if (pubB64) {
+        err('DNS_MISMATCH', 'ningún TXT DNS p= coincide con trust.public_key del manifiesto');
+      }
     }
-    if (fields.v !== DNS_TXT_VERSION) err('DNS_VERSION', `TXT DNS: se esperaba v=${DNS_TXT_VERSION}`);
-    if (fields.k !== 'ed25519') err('DNS_ALGO', 'TXT DNS: se esperaba k=ed25519');
-    if (!fields.p) err('DNS_KEY_MISSING', 'TXT DNS sin parámetro p=<llave pública>');
-    else if (pubB64 && fields.p !== pubB64) err('DNS_MISMATCH', 'TXT DNS p= no coincide con trust.public_key del manifiesto');
   }
 
   return { valid: errors.length === 0, errors, warnings };
