@@ -533,6 +533,34 @@ test('schema: topes y constantes coinciden con las reglas duras de la SPEC', () 
   assert.equal(schema.then.properties.trust.properties.public_key.$ref, '#/$defs/ed25519Key');
   assert.equal(schema.then.properties.trust.properties.manifest_hash.$ref, '#/$defs/sha256');
   assert.equal(schema.then.properties.trust.properties.signature.$ref, '#/$defs/ed25519Signature');
+  assert.equal(schema.properties.identity.properties.same_as.maxItems, 10);
+  assert.equal(schema.properties.identity.properties.same_as.uniqueItems, true);
+});
+
+test('identity.same_as: acepta URLs HTTPS únicas y rechaza http, duplicadas o >10', async () => {
+  const okDraft = baseManifest();
+  okDraft.status = 'draft';
+  okDraft.identity.same_as = ['https://www.linkedin.com/company/145352959/', 'https://maps.app.goo.gl/H44a8iH6GVYChP2eA'];
+  const resOk = await validateManifest(okDraft, { draft: true });
+  assert.equal(resOk.valid, true);
+
+  const badUrl = baseManifest();
+  badUrl.status = 'draft';
+  badUrl.identity.same_as = ['http://linkedin.com/company/145352959/'];
+  const resUrl = await validateManifest(badUrl, { draft: true });
+  assert.ok(resUrl.errors.some((e) => e.code === 'IDENTITY_SAME_AS_URL'));
+
+  const dup = baseManifest();
+  dup.status = 'draft';
+  dup.identity.same_as = ['https://baitolab.cl', 'https://baitolab.cl'];
+  const resDup = await validateManifest(dup, { draft: true });
+  assert.ok(resDup.errors.some((e) => e.code === 'IDENTITY_SAME_AS_DUPLICATE'));
+
+  const tooMany = baseManifest();
+  tooMany.status = 'draft';
+  tooMany.identity.same_as = Array.from({ length: 11 }, (_, i) => `https://example.com/${i}`);
+  const resMax = await validateManifest(tooMany, { draft: true });
+  assert.ok(resMax.errors.some((e) => e.code === 'IDENTITY_SAME_AS_MAX'));
 });
 
 // ── Hardening v0.1.1 (T-209 / ART-20261211-b2b-hm-v011-hardening-y-plan-lanzamiento-v1) ──

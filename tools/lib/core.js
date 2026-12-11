@@ -222,6 +222,7 @@ export function summarizePreflight(manifest, previous = null) {
       name: m.identity?.name ?? null,
       legal_name: m.identity?.legal_name ?? null,
       domain: m.identity?.domain ?? null,
+      sameAs: Array.isArray(m.identity?.same_as) ? m.identity.same_as.filter((u) => typeof u === 'string') : [],
     },
     slaHours: m.contact_policy?.response_sla_hours ?? null,
     contactChannel: {
@@ -252,6 +253,7 @@ export function formatPreflightSummary(summary) {
   const lines = [
     `Pre-vuelo B2B-HM — status: ${JSON.stringify(s.status)} (revisión, sin firmar ni publicar)`,
     line('Identidad', `${s.identity.name ?? '?'} (${s.identity.legal_name ?? '?'}) — ${s.identity.domain ?? '?'}`),
+    ...(s.identity.sameAs.length > 0 ? [line(`Presencia verificable (${s.identity.sameAs.length})`, s.identity.sameAs.join(', '))] : []),
     line('SLA de respuesta', s.slaHours === null ? '?' : `${s.slaHours}h hábiles`),
     line('Canal de contacto', `${s.contactChannel.path ?? '?'}${s.contactChannel.closePath ? ` (cierre: ${s.contactChannel.closePath})` : ''}`),
     line(`Capacidades (${s.capabilities.length})`, s.capabilities.join(', ') || '(ninguna)'),
@@ -424,6 +426,27 @@ export function validateManifest(manifest, options = {}) {
     const declared = normalizeHost(identity.domain);
     if (origin !== declared) {
       err('ORIGIN_MISMATCH', `el origen declarado "${options.originHost}" no coincide con identity.domain="${identity.domain}" (manifiesto servido desde un host ajeno al emisor)`);
+    }
+  }
+  if (identity.same_as !== undefined) {
+    if (!Array.isArray(identity.same_as)) {
+      err('IDENTITY_SAME_AS', 'identity.same_as debe ser un arreglo de URLs HTTPS');
+    } else {
+      if (identity.same_as.length > 10) {
+        err('IDENTITY_SAME_AS_MAX', `identity.same_as admite máximo 10 URLs (recibidas: ${identity.same_as.length})`);
+      }
+      const seenSameAs = new Set();
+      identity.same_as.forEach((rawUrl, idx) => {
+        let parsed = null;
+        try { parsed = typeof rawUrl === 'string' && !/\s/.test(rawUrl) ? new URL(rawUrl) : null; } catch { parsed = null; }
+        if (!parsed || parsed.protocol !== 'https:') {
+          err('IDENTITY_SAME_AS_URL', `identity.same_as[${idx}] debe ser una URL https:// válida`);
+        } else if (seenSameAs.has(rawUrl)) {
+          err('IDENTITY_SAME_AS_DUPLICATE', `identity.same_as[${idx}] está duplicada: ${rawUrl}`);
+        } else {
+          seenSameAs.add(rawUrl);
+        }
+      });
     }
   }
 

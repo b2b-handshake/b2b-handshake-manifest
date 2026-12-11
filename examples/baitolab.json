@@ -12,7 +12,14 @@
     "location": "Santiago, Chile",
     "timezone": "America/Santiago",
     "languages": ["es"],
-    "service_scope": ["Chile", "LATAM", "Remoto"]
+    "service_scope": ["Chile", "LATAM", "Remoto"],
+    "same_as": [
+      "https://www.linkedin.com/company/145352959/",
+      "https://maps.app.goo.gl/H44a8iH6GVYChP2eA",
+      "https://www.instagram.com/baitolabstudio",
+      "https://www.tiktok.com/@baitolabstudio",
+      "https://github.com/BaitolabStudio"
+    ]
   },
   "capabilities": [
     {

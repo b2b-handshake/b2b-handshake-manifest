@@ -37,7 +37,7 @@ El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus n
 | `status` | Modo del documento: `"draft"` (borrador de trabajo, no publicable) o `"published"` (firmado y publicable). Ver §2.1. |
 | `version` | Semver `X.Y.Z` del manifiesto del emisor (no del protocolo). Debe incrementarse en cada publicación. |
 | `published_at` / `expires_at` | Instantes ISO-8601 **con zona explícita**. `expires_at − published_at = 90d` exactos (§5). |
-| `identity` | `name`, `legal_name`, `domain` (hostname), `summary`, `location`, `timezone` (IANA), `languages[]`, `service_scope[]`. |
+| `identity` | `name`, `legal_name`, `domain` (hostname), `summary`, `location`, `timezone` (IANA), `languages[]`, `service_scope[]`, y opcional `same_as[]` (máx. 10 URLs `https://` únicas de perfiles oficiales verificables: LinkedIn, Google Business, GitHub, etc.). |
 | `capabilities[]` | `id` (slug `[a-z0-9-]`), `title`, `description`, `proofs[]` (`{type, url}` HTTPS), `published_since` (`YYYY-MM-DD`). Máx. 5. |
 | `needs[]` | `id` (slug), `status` (`open`/`exploratory`/`paused`/`closed`), `title`, `criteria`. Puede estar vacío. |
 | `standards[]` (opcional) | Normativas declaradas verificables: `code`, `category`, `title`, `scope`, `verification` (`automated_web`/`public_record`), `evidence_url` HTTPS. Máx. 10. Ver §5.6. |
