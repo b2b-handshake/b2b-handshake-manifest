@@ -151,7 +151,12 @@ export function hasForbiddenControlChars(s) {
   return false;
 }
 
-/** Recorre todos los strings del manifiesto (excepto el subárbol `trust`, de formato ASCII estricto) buscando S1. */
+/**
+ * Recorre todos los strings del manifiesto buscando S1: el subárbol `trust`
+ * es formato ASCII estricto (llaves/hash/firma validadas por regex), EXCEPTO
+ * `trust.peer_attestations[]`, cuyo texto declara un tercero y sí puede
+ * traer invisibles firmados (fix de revisión v0.1.2).
+ */
 export function findForbiddenControlChars(value, path = '$', out = []) {
   if (typeof value === 'string') {
     if (hasForbiddenControlChars(value)) out.push({ path, value });
@@ -159,20 +164,31 @@ export function findForbiddenControlChars(value, path = '$', out = []) {
     value.forEach((item, i) => findForbiddenControlChars(item, `${path}[${i}]`, out));
   } else if (isPlainObject(value)) {
     for (const [k, v] of Object.entries(value)) {
-      if (path === '$' && k === 'trust') continue;
+      if (path === '$' && k === 'trust') {
+        if (isPlainObject(v) && v.peer_attestations !== undefined) {
+          findForbiddenControlChars(v.peer_attestations, '$.trust.peer_attestations', out);
+        }
+        continue;
+      }
       findForbiddenControlChars(v, `${path}.${k}`, out);
     }
   }
   return out;
 }
 
-/** Zona IANA válida (v0.1.2 §1.3): patrón público `Area/Ciudad` + aceptación por `Intl` (sin dependencias). */
+/**
+ * Zona IANA válida (v0.1.2 §1.3): patrón público `Area/Ciudad` + nombre
+ * canónico resuelto por `Intl` (sin dependencias). Se acepta cualquier caja
+ * (`america/santiago`) pero no alias (`US/Eastern` resuelve a
+ * `America/New_York`): el manifiesto debe declarar el nombre canónico, que es
+ * el único que todos los consumidores interpretan igual.
+ */
 export function isValidIanaTimeZone(tz) {
   if (typeof tz !== 'string' || tz.length > MAX_TIMEZONE_CHARS) return false;
   if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+$/.test(tz)) return false;
   try {
-    Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
+    const resolved = Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone;
+    return resolved.toLowerCase() === tz.toLowerCase();
   } catch {
     return false;
   }
@@ -824,8 +840,21 @@ export function validateManifest(manifest, options = {}) {
   if (!Array.isArray(trust.peer_attestations)) err('PEER_ATTESTATIONS', 'trust.peer_attestations debe ser un arreglo (vacío si aún no tienes atestaciones)');
   else {
     trust.peer_attestations.forEach((entry, i) => {
-      if (!isPlainObject(entry)) err('PEER_ATTESTATIONS', `trust.peer_attestations[${i}] debe ser un objeto`);
-      else checkUnknownFields(entry, ['domain', 'manifest_hash', 'signature'], `trust.peer_attestations[${i}]`);
+      const at = `trust.peer_attestations[${i}]`;
+      if (!isPlainObject(entry)) {
+        err('PEER_ATTESTATIONS', `${at} debe ser un objeto`);
+        return;
+      }
+      checkUnknownFields(entry, ['domain', 'manifest_hash', 'signature'], at);
+      if (typeof entry.domain !== 'string' || !HOSTNAME_RE.test(entry.domain)) {
+        err('PEER_ATTESTATIONS', `${at}.domain debe ser un hostname válido`);
+      }
+      if (typeof entry.manifest_hash !== 'string' || !SHA256_RE.test(entry.manifest_hash)) {
+        err('PEER_ATTESTATIONS', `${at}.manifest_hash debe tener formato sha256:<64 hex>`);
+      }
+      if (typeof entry.signature !== 'string' || !ED25519_RE.test(entry.signature)) {
+        err('PEER_ATTESTATIONS', `${at}.signature debe tener formato ed25519:<base64url>`);
+      }
     });
   }
 

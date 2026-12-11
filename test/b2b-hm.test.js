@@ -829,7 +829,14 @@ test('v0.1.2 §1.3: identity.timezone es opcional, pero si está debe ser zona I
   const signedSinTz = applySignature(sinTz, { privateKeyPem: pem });
   assert.equal(validateManifest(signedSinTz, { at: signedSinTz.published_at }).valid, true);
 
-  for (const badTz of ['Marte/Olimpo', 'santiago', 'America/Santiago ', 42]) {
+  // Nombre canónico sin importar la caja: válido.
+  const minuscula = baseManifest();
+  minuscula.identity.timezone = 'america/santiago';
+  const signedMinuscula = applySignature(minuscula, { privateKeyPem: pem });
+  assert.equal(validateManifest(signedMinuscula, { at: signedMinuscula.published_at }).valid, true);
+
+  // Inexistente, sin forma Area/Ciudad, con espacio, alias no canónico o no-string: rechazado.
+  for (const badTz of ['Marte/Olimpo', 'santiago', 'America/Santiago ', 'US/Eastern', 42]) {
     const m = baseManifest();
     m.identity.timezone = badTz;
     const signedBad = applySignature(m, { privateKeyPem: pem });
@@ -988,8 +995,8 @@ test('v0.1.2 §1.4: schema local y público comparten los topes duros (cuando el
     '$defs.safeText160.maxLength',
     '$defs.safeText240.maxLength',
     '$defs.safeText280.maxLength',
-    '$defs.safeText120.pattern',
-    '$defs.safeText280.pattern',
+    // Los patterns safeText NO se comparan por igualdad: el local es
+    // deliberadamente más estricto que el público en C1 y Tags (ver abajo).
   ];
   for (const path of shared) {
     assert.equal(get(local, path), get(pub, path), `${path}: local=${JSON.stringify(get(local, path))} público=${JSON.stringify(get(pub, path))}`);
@@ -1004,4 +1011,44 @@ test('v0.1.2 §1.4: schema local y público comparten los topes duros (cuando el
   // en el schema local/herramientas (el público debe reincorporarlo, D1) y el
   // pattern de contact_channel.path local es más estricto que el público (D2).
   assert.ok(local.properties.identity.properties.same_as, 'same_as debe seguir en el schema local');
+  // D3 (fix de revisión): el pattern safeText local excluye además C1
+  // (U+007F–U+009F) y el lead-surrogate de plano 14 (U+DB40, Tags), que el
+  // pattern público no excluye. Verificado por ejecución, no solo por string.
+  const localPat = local.$defs.safeText120.pattern;
+  assert.ok(localPat.includes('\\u009F'), 'el schema local debe excluir C1');
+  assert.ok(localPat.includes('\\uDB40'), 'el schema local debe bloquear lead-surrogates de Tags');
+  const re = new RegExp(localPat);
+  assert.equal(re.test('a\u0085b'), false);
+  assert.equal(re.test('a\u{E0001}b'), false);
+  assert.equal(re.test('Compañía Ándina 🚀'), true);
+});
+
+test('fix revisión v0.1.2: peer_attestations entra al escaneo S1 y valida formatos', () => {
+  const dir = tmp();
+  const { signed } = signedBase(dir);
+  const at = signed.published_at;
+  const entry = {
+    domain: 'peer.example.com',
+    manifest_hash: `sha256:${'a'.repeat(64)}`,
+    signature: `ed25519:${'A'.repeat(86)}`,
+  };
+
+  const conInvisible = structuredClone(signed);
+  conInvisible.trust.peer_attestations = [{ ...entry, domain: 'peer.example.com\u200B' }];
+  assert.ok(codes(validateManifest(conInvisible, { at })).has('FORBIDDEN_CONTROL_CHARS'));
+
+  const conTag = structuredClone(signed);
+  conTag.trust.peer_attestations = [{ ...entry, signature: `ed25519:${'A'.repeat(85)}\u{E0001}` }];
+  assert.ok(codes(validateManifest(conTag, { at })).has('FORBIDDEN_CONTROL_CHARS'));
+
+  for (const badEntry of [
+    { ...entry, domain: 'no_host!' },
+    { ...entry, manifest_hash: 'nope' },
+    { ...entry, signature: 'AAAA' },
+    { domain: 'peer.example.com' },
+  ]) {
+    const m = structuredClone(signed);
+    m.trust.peer_attestations = [badEntry];
+    assert.ok(codes(validateManifest(m, { at })).has('PEER_ATTESTATIONS'), JSON.stringify(badEntry));
+  }
 });
