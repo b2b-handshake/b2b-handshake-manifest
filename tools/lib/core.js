@@ -398,7 +398,7 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const identity = isPlainObject(manifest.identity) ? manifest.identity : {};
-  checkUnknownFields(identity, ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone', 'languages', 'service_scope'], 'identity');
+  checkUnknownFields(identity, ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone', 'languages', 'service_scope', 'same_as'], 'identity');
   for (const field of ['name', 'legal_name', 'domain', 'summary', 'location', 'timezone']) {
     if (!nonEmptyString(identity[field])) err('IDENTITY_FIELD', `identity.${field} es obligatorio y no puede estar vacío`);
   }

@@ -761,3 +761,17 @@ test('schema v0.1.1: topes de strings/listas y pattern de path anti protocol-rel
   assert.equal(pathRe.test('//evil.example'), false);
   assert.equal(pathRe.test('/b2b con espacio'), false);
 });
+
+test('compat v0.1.1+same_as: manifiesto firmado con identity.same_as valida en estricto y draft', () => {
+  const dir = tmp();
+  const { key } = signedBase(dir);
+  const m = baseManifest();
+  m.identity.same_as = ['https://www.linkedin.com/company/ejemplo/', 'https://github.com/ejemplo'];
+  const signed = applySignature(m, { privateKeyPem: readFileSync(key.privatePath, 'utf8') });
+  const res = validateManifest(signed, { at: signed.published_at });
+  assert.equal(res.valid, true, JSON.stringify(res.errors));
+  // Un campo desconocido junto a same_as sigue rechazándose (la forma estricta no se relaja).
+  const bad = structuredClone(signed);
+  bad.identity.injected = 'x';
+  assert.ok(codes(validateManifest(bad, { at: signed.published_at })).has('UNKNOWN_FIELD'));
+});
