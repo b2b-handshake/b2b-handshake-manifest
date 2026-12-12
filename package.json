@@ -17,7 +17,9 @@
     "test": "node --test",
     "keygen": "node tools/keygen.js",
     "sign": "node tools/sign.js",
-    "validate": "node tools/validate.js"
+    "validate": "node tools/validate.js",
+    "test:audit": "node --test audit/*.test.js audit/*.test.mjs",
+    "audit:evidence": "node audit/run-evidence.mjs"
   },
   "exports": {
     ".": "./tools/lib/core.js",

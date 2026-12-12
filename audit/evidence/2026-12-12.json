@@ -1,0 +1,224 @@
+{
+  "generated_at": "2026-12-12T01:15:35.577Z",
+  "node": "v22.23.5",
+  "commit": "c1fe100e7242c19835df26d75e79a79b0c6f0210",
+  "summary": {
+    "pass": 29,
+    "FAIL": 0,
+    "finding-open": 10,
+    "finding-closed": 0,
+    "skipped": 0
+  },
+  "cases": [
+    {
+      "id": "A1",
+      "title": "A1 control: base firmada válida (línea base de la auditoría)",
+      "result": "pass"
+    },
+    {
+      "id": "A2",
+      "title": "A2 control: alterar 1 carácter de cualquier campo firmado invalida hash y firma",
+      "result": "pass"
+    },
+    {
+      "id": "A3",
+      "title": "A3 control: firma de OTRA llave sobre el hash correcto → SIGNATURE_INVALID (autofirma ajena no pasa)",
+      "result": "pass"
+    },
+    {
+      "id": "A4",
+      "title": "A4 control: separación de dominio — firma sobre el hex \"desnudo\" NO verifica",
+      "result": "pass"
+    },
+    {
+      "id": "A5",
+      "title": "A5 control: el hash no depende del orden de claves y es JCS (RFC 8785) para el subconjunto soportado",
+      "result": "pass"
+    },
+    {
+      "id": "A6",
+      "title": "A6 control: surrogate solitario no es canonizable (sin ambigüedad UTF-8 entre implementaciones)",
+      "result": "pass"
+    },
+    {
+      "id": "A7",
+      "title": "A7 control: maleabilidad Ed25519 — S+L (firma no canónica) es rechazada",
+      "result": "pass"
+    },
+    {
+      "id": "A8",
+      "title": "A8 control: llave pública que no es Ed25519 (RSA) es rechazada",
+      "result": "pass"
+    },
+    {
+      "id": "B1",
+      "title": "B1 control: TXT DNS con otra llave → DNS_MISMATCH; kid distinto → DNS_KID_MISMATCH; sin DNS el CLI avisa \"NO autenticada\"",
+      "result": "pass"
+    },
+    {
+      "id": "B2",
+      "title": "B2 control: manifiesto servido desde host ajeno → ORIGIN_MISMATCH (anti-espejo)",
+      "result": "pass"
+    },
+    {
+      "id": "B3",
+      "title": "B3 control: un draft o un status ausente no se aceptan como manifiesto público",
+      "result": "pass"
+    },
+    {
+      "id": "C1",
+      "title": "C1 control: published_at futuro (>5 min), TTL≠90d y manifiesto expirado se rechazan",
+      "result": "pass"
+    },
+    {
+      "id": "C2",
+      "title": "C2 control: additionalProperties:false exigido en todos los niveles (incl. __proto__ y claves anidadas)",
+      "result": "pass"
+    },
+    {
+      "id": "C3",
+      "title": "C3 control: tope de 16 KB y de longitud por campo",
+      "result": "pass"
+    },
+    {
+      "id": "C4",
+      "title": "C4 control: rutas de contacto sin open-redirect (// y \\\\ rechazadas)",
+      "result": "pass"
+    },
+    {
+      "id": "D1",
+      "title": "D1 control: invisibles, BiDi, ZW, controles y Unicode Tags bloqueados en texto libre",
+      "result": "pass"
+    },
+    {
+      "id": "D2",
+      "title": "D2 HALLAZGO H-03: lista negra R16 incompleta — caracteres invisibles/de formato aún aceptados",
+      "result": "finding-open"
+    },
+    {
+      "id": "D3",
+      "title": "D3 ACEPTADO (por diseño, H-07): texto visible con instrucciones para un LLM pasa la validación — el consumidor debe tratarlo como dato no confiable",
+      "result": "pass"
+    },
+    {
+      "id": "E1",
+      "title": "E1 control: lock 30d impide retirar o alterar una capacidad reciente",
+      "result": "pass"
+    },
+    {
+      "id": "E2",
+      "title": "E2 HALLAZGO H-02: cooldown 180d se evade re-publicando con published_since ANTERIOR al retiro",
+      "result": "finding-open"
+    },
+    {
+      "id": "E3",
+      "title": "E3 HALLAZGO H-05: version/published_at no monótonos respecto del manifiesto previo (rollback de versión)",
+      "result": "finding-open"
+    },
+    {
+      "id": "E4",
+      "title": "E4 HALLAZGO H-04: `at` no parseable desactiva silenciosamente EXPIRED/PUBLISHED_IN_FUTURE (fail-open)",
+      "result": "finding-open"
+    },
+    {
+      "id": "F1",
+      "title": "F1 ACEPTADO (documentado en skill agent-ops): el validador acepta https hacia IP privada/metadata — el anti-SSRF es obligación del verificador de red",
+      "result": "pass"
+    },
+    {
+      "id": "F2",
+      "title": "F2 HALLAZGO H-06: credenciales embebidas en URL (https://user:pass@host) aceptadas en un documento público y firmado",
+      "result": "finding-open"
+    },
+    {
+      "id": "F3",
+      "title": "F3 HALLAZGO H-08 (privacidad): PII en texto libre (email, teléfono, RUT) no genera ni siquiera warning",
+      "result": "finding-open"
+    },
+    {
+      "id": "G1",
+      "title": "G1 control: keygen — privada 0600, directorio 0700, nunca se imprime, default fuera del CWD",
+      "result": "pass"
+    },
+    {
+      "id": "G2",
+      "title": "G2 control: sign falla cerrado ante draft sin --approve, placeholders y reglas duras incumplidas",
+      "result": "pass"
+    },
+    {
+      "id": "H1",
+      "title": "H1 control: cero dependencias y ninguna llave privada versionada en el paquete",
+      "result": "pass"
+    },
+    {
+      "id": "H2",
+      "title": "H2 control: vectores públicos (test-vectors.json) verificables con un verificador independiente de core.js",
+      "result": "pass"
+    },
+    {
+      "id": "W1",
+      "title": "W1 control (privacidad): tabla con RLS, sin policies/grants para anon|authenticated y sin IP en claro",
+      "result": "pass"
+    },
+    {
+      "id": "W2",
+      "title": "W2 control (anti-backscatter): el único destinatario es el buzón propio; ningún campo del formulario llega a to_email",
+      "result": "pass"
+    },
+    {
+      "id": "W3",
+      "title": "W3 control (HTML/headers): todo valor del formulario se escapa; asunto solo con intent de lista blanca y dominio validado",
+      "result": "pass"
+    },
+    {
+      "id": "W4",
+      "title": "W4 control (DoS): body acotado por streaming aunque Content-Length mienta; rate-limit 5/h por IP y 429 con Retry-After",
+      "result": "pass"
+    },
+    {
+      "id": "W5",
+      "title": "W5 ACEPTADO (limitación declarada en SPEC §6): cf-connecting-ip lo controla el cliente si el Edge es alcanzable sin pasar por Cloudflare → rate-limit por IP evadible",
+      "result": "pass"
+    },
+    {
+      "id": "W6",
+      "title": "W6 ACEPTADO (limitación declarada en SPEC §6): fromDomain/sender_domain no están autenticados — un tercero puede quemar el cupo 3/día de un dominio ajeno",
+      "result": "pass"
+    },
+    {
+      "id": "W7",
+      "title": "W7 HALLAZGO H-03b: el filtro de texto del formulario deja pasar \\\\r y los mismos invisibles que R16 (líneas falsas / smuggling en el correo interno)",
+      "result": "finding-open"
+    },
+    {
+      "id": "W8",
+      "title": "W8 HALLAZGO H-09 (privacidad, Ley 21.719): sin retención automática del texto libre/PII en b2b_handshake_requests",
+      "result": "finding-open"
+    },
+    {
+      "id": "W9",
+      "title": "W9 HALLAZGO H-10: /b2b/close acepta cualquier REQ-ID bien formado sin verificar que exista ni validar la firma (cierre suplantable)",
+      "result": "finding-open"
+    },
+    {
+      "id": "W10",
+      "title": "W10 HALLAZGO H-11: el HMAC de la IP usa la service_role key como clave (reuso de secreto de máximo privilegio)",
+      "result": "finding-open"
+    }
+  ],
+  "sha256": {
+    "SPEC.md": "434fd17195ebfda756b12c35fae5e42b8e93adbbd658c0f2cb0ac80de2cc79c3",
+    "schema/b2b-handshake.schema.json": "49f0064de5ec6cd9e9847ef8fb53e5164be4c8af5c74ccd59ac6add63569b903",
+    "tools/lib/core.js": "f40a613f86d1803e1857cb62e526711112b4eb9a50165f0e6b24c989aa46c81e",
+    "tools/sign.js": "9922d3bc5814ff16410e66a9dedb7f55950998f7de45f681273b5c48c8e86cd5",
+    "tools/validate.js": "e8222ac1ebc548ee13ff6e00651cae0bdd28ad677090fe039826d23cc8084fe8",
+    "tools/keygen.js": "05cab8896c1f70ee97bb71f43499bed97fe74dd12376a832f5a7ba818d40949a",
+    "test-vectors.json": "57d79503f18581896a8acb83356f0c3fb42290e2efd17fe27d7aa43578cc357a",
+    "package.json": "4305ec4102695f545e58144ccdb4478a13eb889e195673038062286d70338894",
+    "audit/security-privacy.audit.test.js": "9d75e42a2a7355025ef9c469c383ce2026f42484ba54f178c11035bdde70b0a5",
+    "audit/web-endpoint.audit.test.mjs": "c8a91ebed6277fe0b3cabc36c34c808c96d5ab28622a0577812f8c1964ad7f80",
+    "landing/supabase/functions/notify-b2b-handshake/index.ts": "ba73e89a7df7cdbad7e1548f97b902103bf142139ccb362f98b48a6235630ddf",
+    "landing/supabase/functions/_shared/b2bGuards.ts": "4b4eea286f1b2c7bc846e58a876a85884cfe4aaa5ab463256f299abba33cd758",
+    "landing/supabase/migrations/20261211180000_b2b_handshake_requests.sql": "5e19c76287603fc639858fd4401956413e1cda1549ad395210c574863c9bf97b"
+  }
+}
