@@ -71,13 +71,13 @@ test('W6 ACEPTADO (limitación declarada en SPEC §6): fromDomain/sender_domain 
   assert.equal(lim.check('domain:victima.cl', guards.B2B_DOMAIN_LIMIT_PER_DAY, guards.B2B_DOMAIN_WINDOW_MS).allowed, false);
 });
 
-test('W7 HALLAZGO H-03b: el filtro de texto del formulario deja pasar \\r y los mismos invisibles que R16 (líneas falsas / smuggling en el correo interno)', { skip, todo: 'H-03: alinear hasForbiddenTextChars con la lista ampliada de R16 y rechazar \\r' }, () => {
+test('W7 control (H-03b cerrado en v0.1.3): el filtro de texto del formulario rechaza \\r y los invisibles de R16', { skip }, () => {
   const cand = ['\r', '\u061c', '\u00ad', '\u2028', '\u2029', '\u180e', '\u034f', '\u3164', '\u{e0100}'];
   const aceptados = cand.filter((c) => !guards.hasForbiddenTextChars(`a${c}b`)).map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
   assert.deepEqual(aceptados, []);
 });
 
-test('W8 HALLAZGO H-09 (privacidad, Ley 21.719): sin retención automática del texto libre/PII en b2b_handshake_requests', { skip, todo: 'H-09: job de borrado (p. ej. pg_cron 90d) o anonimización de message/signature/from_domain' }, () => {
+test('W8 control (H-09 cerrado en v0.1.3, privacidad Ley 21.719): retención automática 90d del texto libre/PII en b2b_handshake_requests', { skip }, () => {
   const all = allMigrations();
   assert.match(all, /(delete\s+from\s+public\.b2b_handshake_requests|cron\.schedule\([^)]*b2b_handshake)/i);
 });
@@ -87,7 +87,7 @@ test('W9 HALLAZGO H-10: /b2b/close acepta cualquier REQ-ID bien formado sin veri
   assert.match(src, /from\("b2b_handshake_requests"\)\s*\.select/);
 });
 
-test('W10 HALLAZGO H-11: el HMAC de la IP usa la service_role key como clave (reuso de secreto de máximo privilegio)', { skip, todo: 'H-11: secreto dedicado B2B_IP_HMAC_SECRET con rotación independiente' }, () => {
+test('W10 control (H-11 cerrado en v0.1.3): el HMAC de la IP usa el secreto dedicado B2B_IP_HMAC_SECRET, no la service_role key', { skip }, () => {
   const src = read('supabase/functions/notify-b2b-handshake/index.ts');
   assert.doesNotMatch(src, /hmacSha256Hex\(serviceRoleKey/);
 });

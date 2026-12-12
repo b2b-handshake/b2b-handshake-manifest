@@ -11,7 +11,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 const AUDITED = ['SPEC.md', 'schema/b2b-handshake.schema.json', 'tools/lib/core.js', 'tools/sign.js', 'tools/validate.js', 'tools/keygen.js', 'test-vectors.json', 'package.json',
   'audit/security-privacy.audit.test.js', 'audit/web-endpoint.audit.test.mjs'];
-const WEB = ['supabase/functions/notify-b2b-handshake/index.ts', 'supabase/functions/_shared/b2bGuards.ts', 'supabase/migrations/20261211180000_b2b_handshake_requests.sql'];
+const WEB = ['supabase/functions/notify-b2b-handshake/index.ts', 'supabase/functions/_shared/b2bGuards.ts', 'supabase/migrations/20261211180000_b2b_handshake_requests.sql', 'supabase/migrations/20261212120000_b2b_handshake_retention_90d.sql'];
 
 const r = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'audit/security-privacy.audit.test.js', 'audit/web-endpoint.audit.test.mjs'], { cwd: ROOT, encoding: 'utf8' });
 const cases = [...r.stdout.matchAll(/^(not ok|ok) \d+ - (.+?)(?: # (TODO|SKIP)\b.*)?$/gm)].map((m) => ({

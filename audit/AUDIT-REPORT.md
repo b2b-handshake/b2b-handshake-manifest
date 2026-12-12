@@ -74,6 +74,23 @@ Severidad estimada considerando que el protocolo se expondrá públicamente a te
 | W6 | `fromDomain` no autenticado: un tercero puede consumir el cupo 3/día de un dominio ajeno | Se resuelve con RFC-0002 (verificación del remitente) |
 | — | `published_since` de una capacidad nueva no es verificable en la primera publicación (puede declarar antigüedad falsa); solo el historial público lo hace auditable | Ya declarado en SPEC §5 "Alcance honesto" |
 
+### Remediación v0.1.3 (2026-12-12, T-212 — cambios simples y retrocompatibles)
+
+Cerrados e implementados (los tests pasaron de `TODO` a control permanente; corrida: **37 pass · 2 todo · 0 fail**, evidencia regenerada en `audit/evidence/2026-12-12.json`):
+
+| ID | Corrección |
+|---|---|
+| H-02 | Cooldown 180d: se violan también los `published_since` anteriores al retiro (sin exigir `diffDays >= 0`). |
+| H-03 | R16 por categoría Unicode (Cc/Cf/Zl/Zp/Cs/Co salvo `\n`/`\t`) + U+034F, fillers Hangul y VS suplementarios U+E0100–U+E01EF; el formulario `/b2b` rechaza además `\r` (W7). |
+| H-04 | `at` inválido: `AT_INVALID` en la librería y exit 2 en `validate.js` (fail-closed). |
+| H-06 | `URL_CREDENTIALS`: rechazadas credenciales embebidas en `proofs[]`, `standards[].evidence_url` e `identity.same_as`. |
+| H-07 | Advertencia normativa de datos no confiables en SPEC §9 y skill `b2b-hm-agent-ops`. |
+| H-08 | Warning no bloqueante `PII_SUSPECTED` (correo, teléfono +56, RUT) sin reproducir jamás el dato detectado. |
+| H-09 | Migración `20261212120000`: purga diaria (pg_cron) de `b2b_handshake_requests` >90 días + cláusula en `/privacy-policy` §3. |
+| H-11 + FN-02 | Secreto dedicado `B2B_IP_HMAC_SECRET` para el HMAC de IP (fallback local con warning) y rechazo de remitentes `baitolab.cl`/`.local`/`.localhost`/`.internal`/`.test`. |
+
+Diferidos a v0.2 (siguen `TODO`): **H-05/E3** (monotonía de versión/`published_at`), **H-10/W9** (verificación de cierre `/b2b/close`) y el rediseño de contrato de **H-01/B1** (exit sin `--dns`; B1 queda como control del aviso `DNS_NOT_VERIFIED`). Retrocompatibilidad verificada: el manifiesto publicado y firmado (`dad6df0e…`) valida exit 0 con el código v0.1.3. **Pendiente de despliegue (requiere Go del founder):** configurar `B2B_IP_HMAC_SECRET` en Supabase, aplicar la migración de retención y desplegar el Edge nuevo; sin push/deploy en esta tarea.
+
 ## 4. Prioridad recomendada
 
 1. **H-02, H-03, H-04** (cambios pequeños en `core.js`, cada uno con su test ya escrito): pasar el TODO a `ok` es el criterio de aceptación.

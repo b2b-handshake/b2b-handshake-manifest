@@ -96,9 +96,19 @@ const printPreflight = () => {
   console.log(formatPreflightSummary(summarizePreflight(manifest, previousManifest)));
 };
 
+// H-08 (v0.1.3): la PII sospechada se avisa también en el pre-vuelo, sin
+// reproducir el dato detectado (warning no bloqueante de validateManifest).
+const printPiiWarnings = (m) => {
+  const r = validateManifest(m, { draft: m?.status === 'draft' });
+  for (const w of r.warnings.filter((x) => x.code === 'PII_SUSPECTED')) {
+    console.error(`  ⚠ [${w.code}] ${w.message}`);
+  }
+};
+
 // Pre-vuelo: revisión sin firmar ni escribir (no requiere llave).
 if (opts.dryRun) {
   printPreflight();
+  printPiiWarnings(manifest);
   console.log('dry-run: no se firmó ni escribió ningún archivo.');
   process.exit(0);
 }
@@ -183,6 +193,8 @@ if (!result.valid) {
   for (const e of result.errors) console.error(`  - [${e.code}] ${e.message}`);
   process.exit(1);
 }
+// Warnings no bloqueantes (p. ej. PII_SUSPECTED, H-08): se muestran, no se callan.
+for (const w of result.warnings) console.error(`  ⚠ [${w.code}] ${w.message}`);
 
 // Al promover un draft sin --out explícito, la publicación va al hermano
 // b2b-handshake.json y la fuente draft queda intacta para seguir iterando.

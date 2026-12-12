@@ -53,6 +53,13 @@ for (let i = 0; i < args.length; i++) {
 }
 if (!input) { usage(); process.exit(2); }
 
+// H-04 (v0.1.3): --at no parseable es error de uso (exit 2), jamás validación
+// silenciosamente sin relojes (fail-open de EXPIRED / PUBLISHED_IN_FUTURE).
+if (opts.at !== undefined && Number.isNaN(Date.parse(opts.at))) {
+  console.error(`[AT_INVALID] --at no es una fecha válida: ${JSON.stringify(opts.at)} (se esperaba una fecha ISO-8601)`);
+  process.exit(2);
+}
+
 function readJson(path, label) {
   try {
     return JSON.parse(readFileSync(path, 'utf8'));

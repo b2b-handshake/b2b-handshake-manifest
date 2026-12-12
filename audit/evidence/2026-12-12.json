@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-12T01:15:35.577Z",
+  "generated_at": "2026-12-12T01:33:50.816Z",
   "node": "v22.23.5",
-  "commit": "c1fe100e7242c19835df26d75e79a79b0c6f0210",
+  "commit": "89ff923a79d85fbfea0194a0b4d08126759875e9",
   "summary": {
-    "pass": 29,
+    "pass": 37,
     "FAIL": 0,
-    "finding-open": 10,
+    "finding-open": 2,
     "finding-closed": 0,
     "skipped": 0
   },
@@ -92,8 +92,8 @@
     },
     {
       "id": "D2",
-      "title": "D2 HALLAZGO H-03: lista negra R16 incompleta — caracteres invisibles/de formato aún aceptados",
-      "result": "finding-open"
+      "title": "D2 control (H-03 cerrado en v0.1.3): invisibles/de formato bloqueados por categoría Unicode + VS suplementarios",
+      "result": "pass"
     },
     {
       "id": "D3",
@@ -107,8 +107,8 @@
     },
     {
       "id": "E2",
-      "title": "E2 HALLAZGO H-02: cooldown 180d se evade re-publicando con published_since ANTERIOR al retiro",
-      "result": "finding-open"
+      "title": "E2 control (H-02 cerrado en v0.1.3): published_since ANTERIOR al retiro también viola el cooldown 180d",
+      "result": "pass"
     },
     {
       "id": "E3",
@@ -117,8 +117,8 @@
     },
     {
       "id": "E4",
-      "title": "E4 HALLAZGO H-04: `at` no parseable desactiva silenciosamente EXPIRED/PUBLISHED_IN_FUTURE (fail-open)",
-      "result": "finding-open"
+      "title": "E4 control (H-04 cerrado en v0.1.3): `at` no parseable falla cerrado con AT_INVALID (sin bypass de vigencia)",
+      "result": "pass"
     },
     {
       "id": "F1",
@@ -127,13 +127,13 @@
     },
     {
       "id": "F2",
-      "title": "F2 HALLAZGO H-06: credenciales embebidas en URL (https://user:pass@host) aceptadas en un documento público y firmado",
-      "result": "finding-open"
+      "title": "F2 control (H-06 cerrado en v0.1.3): credenciales embebidas en URL rechazadas (URL_CREDENTIALS)",
+      "result": "pass"
     },
     {
       "id": "F3",
-      "title": "F3 HALLAZGO H-08 (privacidad): PII en texto libre (email, teléfono, RUT) no genera ni siquiera warning",
-      "result": "finding-open"
+      "title": "F3 control (H-08 cerrado en v0.1.3): PII en texto libre genera warning PII_SUSPECTED sin filtrar el dato",
+      "result": "pass"
     },
     {
       "id": "G1",
@@ -187,13 +187,13 @@
     },
     {
       "id": "W7",
-      "title": "W7 HALLAZGO H-03b: el filtro de texto del formulario deja pasar \\\\r y los mismos invisibles que R16 (líneas falsas / smuggling en el correo interno)",
-      "result": "finding-open"
+      "title": "W7 control (H-03b cerrado en v0.1.3): el filtro de texto del formulario rechaza \\\\r y los invisibles de R16",
+      "result": "pass"
     },
     {
       "id": "W8",
-      "title": "W8 HALLAZGO H-09 (privacidad, Ley 21.719): sin retención automática del texto libre/PII en b2b_handshake_requests",
-      "result": "finding-open"
+      "title": "W8 control (H-09 cerrado en v0.1.3, privacidad Ley 21.719): retención automática 90d del texto libre/PII en b2b_handshake_requests",
+      "result": "pass"
     },
     {
       "id": "W9",
@@ -202,23 +202,24 @@
     },
     {
       "id": "W10",
-      "title": "W10 HALLAZGO H-11: el HMAC de la IP usa la service_role key como clave (reuso de secreto de máximo privilegio)",
-      "result": "finding-open"
+      "title": "W10 control (H-11 cerrado en v0.1.3): el HMAC de la IP usa el secreto dedicado B2B_IP_HMAC_SECRET, no la service_role key",
+      "result": "pass"
     }
   ],
   "sha256": {
-    "SPEC.md": "434fd17195ebfda756b12c35fae5e42b8e93adbbd658c0f2cb0ac80de2cc79c3",
+    "SPEC.md": "2c391ce016dadf9301292ebe580bff046d0f5dab93220e2756766cf7c3d4610c",
     "schema/b2b-handshake.schema.json": "49f0064de5ec6cd9e9847ef8fb53e5164be4c8af5c74ccd59ac6add63569b903",
-    "tools/lib/core.js": "f40a613f86d1803e1857cb62e526711112b4eb9a50165f0e6b24c989aa46c81e",
-    "tools/sign.js": "9922d3bc5814ff16410e66a9dedb7f55950998f7de45f681273b5c48c8e86cd5",
-    "tools/validate.js": "e8222ac1ebc548ee13ff6e00651cae0bdd28ad677090fe039826d23cc8084fe8",
+    "tools/lib/core.js": "1a52eba224653a8389b7c07a947f5b5a55edcd2503f270cbb7484c272458926c",
+    "tools/sign.js": "c36f5c0eae3b406a3a77ebc7993e08ce9347cfefba1f93ba13644d32600268ad",
+    "tools/validate.js": "9dea864f4d2e6640552688676e7094531e7bd592615e1f74bfac1b0e91bf5904",
     "tools/keygen.js": "05cab8896c1f70ee97bb71f43499bed97fe74dd12376a832f5a7ba818d40949a",
     "test-vectors.json": "57d79503f18581896a8acb83356f0c3fb42290e2efd17fe27d7aa43578cc357a",
     "package.json": "4305ec4102695f545e58144ccdb4478a13eb889e195673038062286d70338894",
-    "audit/security-privacy.audit.test.js": "9d75e42a2a7355025ef9c469c383ce2026f42484ba54f178c11035bdde70b0a5",
-    "audit/web-endpoint.audit.test.mjs": "c8a91ebed6277fe0b3cabc36c34c808c96d5ab28622a0577812f8c1964ad7f80",
-    "landing/supabase/functions/notify-b2b-handshake/index.ts": "ba73e89a7df7cdbad7e1548f97b902103bf142139ccb362f98b48a6235630ddf",
-    "landing/supabase/functions/_shared/b2bGuards.ts": "4b4eea286f1b2c7bc846e58a876a85884cfe4aaa5ab463256f299abba33cd758",
-    "landing/supabase/migrations/20261211180000_b2b_handshake_requests.sql": "5e19c76287603fc639858fd4401956413e1cda1549ad395210c574863c9bf97b"
+    "audit/security-privacy.audit.test.js": "4e046243fa83044c80d01930c2ae115383f07d73de37fd916509b17030801717",
+    "audit/web-endpoint.audit.test.mjs": "333df9cb0921ac4fb4319b43779b951521ecb62dd91910fb22e237b07ab52c51",
+    "landing/supabase/functions/notify-b2b-handshake/index.ts": "588ab04bc9527d288c525217365ce6d01705bcc3c3a73ea7f1289e5091dbc643",
+    "landing/supabase/functions/_shared/b2bGuards.ts": "491b26fd8ce0a74bc014ffcb25ac2b3814601ff09ab06eae2c247fcacceeb993",
+    "landing/supabase/migrations/20261211180000_b2b_handshake_requests.sql": "5e19c76287603fc639858fd4401956413e1cda1549ad395210c574863c9bf97b",
+    "landing/supabase/migrations/20261212120000_b2b_handshake_retention_90d.sql": "631d98499e5be07e4bc9ca0cabe8c501bc6d9d7ba65e378a33ffe3dc27a82ec1"
   }
 }

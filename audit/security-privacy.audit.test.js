@@ -252,7 +252,7 @@ const SMUGGLING_GAPS = [
   ['U+FFF9 INTERLINEAR ANNOTATION ANCHOR', '\ufff9'],
 ];
 
-test('D2 HALLAZGO H-03: lista negra R16 incompleta — caracteres invisibles/de formato aún aceptados', { todo: 'H-03: ampliar FORBIDDEN_CHARS_RE (o pasar a lista blanca por categorías Cc/Cf/Zl/Zp/Cs + Tags/VS suplementarios)' }, () => {
+test('D2 control (H-03 cerrado en v0.1.3): invisibles/de formato bloqueados por categoría Unicode + VS suplementarios', () => {
   const aceptados = SMUGGLING_GAPS.filter(([, ch]) => !hasForbiddenControlChars(`a${ch}b`)).map(([n]) => n);
   assert.deepEqual(aceptados, [], `aceptados hoy: ${aceptados.join('; ')}`);
 });
@@ -270,7 +270,7 @@ test('E1 control: lock 30d impide retirar o alterar una capacidad reciente', () 
   assert.ok(codes(validate(next, { at: '2026-12-20T12:00:00Z', previous: prev })).includes('LOCK_VIOLATION_CHANGED'));
 });
 
-test('E2 HALLAZGO H-02: cooldown 180d se evade re-publicando con published_since ANTERIOR al retiro', { todo: 'H-02: exigir published_since >= removed_at + 180d sin condicionar a diffDays >= 0' }, () => {
+test('E2 control (H-02 cerrado en v0.1.3): published_since ANTERIOR al retiro también viola el cooldown 180d', () => {
   const { signed: m } = signed((x) => { x.capabilities[0].published_since = '2026-01-01'; return x; });
   const history = [{ removed_capabilities: [{ id: 'servicio-a', removed_at: '2026-11-20' }] }];
   assert.ok(codes(validate(m, { history })).includes('COOLDOWN_VIOLATION'),
@@ -283,7 +283,7 @@ test('E3 HALLAZGO H-05: version/published_at no monótonos respecto del manifies
   assert.ok(validate(next, { previous: prev }).errors.length > 0, 'v1.0.0 firmado antes que v2.0.0 se acepta como sucesor');
 });
 
-test('E4 HALLAZGO H-04: `at` no parseable desactiva silenciosamente EXPIRED/PUBLISHED_IN_FUTURE (fail-open)', { todo: 'H-04: rechazar options.at / --at inválido (exit 2 en CLI; error en lib)' }, () => {
+test('E4 control (H-04 cerrado en v0.1.3): `at` no parseable falla cerrado con AT_INVALID (sin bypass de vigencia)', () => {
   const { signed: m } = signed();
   const r = validateManifest(m, { at: 'no-es-una-fecha' });
   assert.ok(r.errors.length > 0 || r.valid === false, 'manifiesto expirado (2030) válido con at inválido');
@@ -305,18 +305,29 @@ test('F1 ACEPTADO (documentado en skill agent-ops): el validador acepta https ha
   assert.match(skill, /169\.254\.169\.254/);
 });
 
-test('F2 HALLAZGO H-06: credenciales embebidas en URL (https://user:pass@host) aceptadas en un documento público y firmado', { todo: 'H-06: rechazar URL con username/password en proofs[].url, standards[].evidence_url e identity.same_as' }, () => {
+test('F2 control (H-06 cerrado en v0.1.3): credenciales embebidas en URL rechazadas (URL_CREDENTIALS)', () => {
   const { signed: m } = signed((x) => { x.capabilities[0].proofs[0].url = 'https://admin:S3cr3t@example.com/panel'; return x; });
   assert.ok(codes(validate(m)).some((c) => c === 'PROOF_NOT_HTTPS' || c === 'URL_CREDENTIALS'));
+  const { signed: sameAs } = signed((x) => { x.identity.same_as = ['https://admin:S3cr3t@example.com/panel']; return x; });
+  assert.ok(codes(validate(sameAs)).includes('URL_CREDENTIALS'), 'same_as con credenciales aceptado');
+  const { signed: std } = signed((x) => {
+    x.standards = [{ code: 'wcag-2.1-aa', category: 'accessibility', title: 'WCAG 2.1 AA', scope: 'Sitio completo', verification: 'automated_web', evidence_url: 'https://admin:S3cr3t@example.com/evidencia' }];
+    return x;
+  });
+  assert.ok(codes(validate(std)).includes('URL_CREDENTIALS'), 'evidence_url con credenciales aceptado');
 });
 
-test('F3 HALLAZGO H-08 (privacidad): PII en texto libre (email, teléfono, RUT) no genera ni siquiera warning', { todo: 'H-08: warning PII_SUSPECTED para emails/teléfonos/RUT en campos de texto del manifiesto público' }, () => {
+test('F3 control (H-08 cerrado en v0.1.3): PII en texto libre genera warning PII_SUSPECTED sin filtrar el dato', () => {
   const { signed: m } = signed((x) => {
     x.contact_policy.reciprocity_pact = 'Escríbeme a juan.perez@gmail.com o al +56 9 8765 4321 (RUT 12.345.678-5).';
     return x;
   });
   const r = validate(m);
   assert.ok([...r.errors, ...r.warnings].some((x) => x.code === 'PII_SUSPECTED'));
+  // El aviso jamás reproduce el dato detectado (no redistribuir PII en logs/salidas).
+  const serialized = JSON.stringify([...r.errors, ...r.warnings]);
+  assert.ok(!serialized.includes('juan.perez@gmail.com') && !serialized.includes('8765 4321') && !serialized.includes('12.345.678-5'),
+    'el warning PII_SUSPECTED filtra el dato detectado');
 });
 
 // ───────────────────────────── G. Herramientas: custodia de llaves y fail-closed ─────────────────────────────

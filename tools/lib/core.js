@@ -130,25 +130,64 @@ export function kidFromPublicKeyString(publicKey) {
 const KID_RE = /^[0-9a-f]{16}$/;
 
 /**
- * Anti prompt-injection por Unicode invisible (v0.1.2 S1): controles C0/C1,
- * Zero-Width, BiDi overrides/isolates (incl. el rango completo U+2060–U+206F
- * del schema público), BOM y Unicode Tags (U+E0000–U+E007F) jamás aparecen en
- * un manifiesto legítimo; son vectores de inyección de contexto contra agentes.
+ * Anti prompt-injection por Unicode invisible (v0.1.2 S1, endurecido en
+ * v0.1.3/H-03): validación estricta por categoría Unicode — se rechaza todo
+ * carácter de categoría Cc, Cf, Zl, Zp, Cs (incluye surrogates solitarios) o
+ * Co (uso privado), permitiendo solo `\n` (U+000A) y `\t` (U+0009) donde el
+ * texto libre los admite (los campos con formato propio —rutas, slugs, URLs—
+ * se protegen además con sus validadores específicos). La lista por
+ * categorías reemplaza la lista negra parcial v0.1.2, que dejaba pasar
+ * invisibles como U+061C, U+00AD, U+2028/U+2029 o los Unicode Tags. Fuera de
+ * esas categorías se bloquean explícitamente los invisibles que ninguna
+ * categoría marca: U+034F (combining grapheme joiner, Mn), los fillers Hangul
+ * U+115F/U+1160/U+3164/U+FFA0 (Lo invisibles) y los Variation Selectors
+ * suplementarios U+E0100–U+E01EF (vector ASCII smuggling, Mn).
  */
-const FORBIDDEN_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/u;
+const FORBIDDEN_CHARS_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\u034F\u115F\u1160\u3164\uFFA0\u{E0100}-\u{E01EF}]/u;
 
 export function hasForbiddenControlChars(s) {
   if (typeof s !== 'string') return false;
-  if (FORBIDDEN_CHARS_RE.test(s)) return true;
-  for (let i = 0; i < s.length; i++) {
-    const cu = s.charCodeAt(i);
-    if (cu >= 0xd800 && cu <= 0xdbff) {
-      const next = s.charCodeAt(i + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
-      i++;
-    } else if (cu >= 0xdc00 && cu <= 0xdfff) return true;
+  for (const ch of s) {
+    if (ch === '\n' || ch === '\t') continue;
+    if (FORBIDDEN_CHARS_RE.test(ch)) return true;
   }
   return false;
+}
+
+/**
+ * PII sospechada en texto libre (v0.1.3/H-08): el manifiesto es un documento
+ * público y firmado; un correo, un teléfono internacional (+56) o un RUT
+ * chileno (XX.XXX.XXX-K) en sus campos son datos personales publicados por
+ * error (SPEC §9). Solo genera warning no bloqueante (`PII_SUSPECTED`) y el
+ * aviso jamás reproduce el texto detectado, para no redistribuirlo en logs.
+ * Recorre los strings fuera de `trust` (salvo `trust.peer_attestations[]`),
+ * igual que el escaneo de caracteres prohibidos.
+ */
+const PII_PATTERNS = [
+  { kind: 'una dirección de correo electrónico', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
+  { kind: 'un número de teléfono internacional (+56)', re: /\+56[\s-]?9[\s-]?\d{4}[\s-]?\d{4}\b/ },
+  { kind: 'un RUT chileno', re: /\b\d{1,2}\.\d{3}\.\d{3}-[\dkK]\b/ },
+];
+
+export function findSuspectedPii(value, path = '$', out = []) {
+  if (typeof value === 'string') {
+    for (const { kind, re } of PII_PATTERNS) {
+      if (re.test(value)) out.push({ path, kind });
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => findSuspectedPii(item, `${path}[${i}]`, out));
+  } else if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (path === '$' && k === 'trust') {
+        if (isPlainObject(v) && v.peer_attestations !== undefined) {
+          findSuspectedPii(v.peer_attestations, '$.trust.peer_attestations', out);
+        }
+        continue;
+      }
+      findSuspectedPii(v, `${path}.${k}`, out);
+    }
+  }
+  return out;
 }
 
 /**
@@ -495,6 +534,13 @@ export function validateManifest(manifest, options = {}) {
     return { valid: false, errors: [{ code: 'NOT_OBJECT', message: 'el manifiesto debe ser un objeto JSON' }], warnings };
   }
 
+  // H-04 (v0.1.3): un `at` no parseable es error de uso, jamás un bypass
+  // silencioso de EXPIRED / PUBLISHED_IN_FUTURE (fail-closed). El CLI
+  // validate.js aborta además con exit 2 antes de validar.
+  if (options.at !== undefined && Number.isNaN(atMs)) {
+    err('AT_INVALID', `options.at no es una fecha válida: ${JSON.stringify(options.at)} (se esperaba una fecha ISO-8601)`);
+  }
+
   // Forma estricta (SPEC §5.7): additionalProperties:false en todos los niveles,
   // con el mismo allow-list que el JSON Schema. Un campo desconocido firmado es
   // superficie de prompt-injection/bloat para agentes que consumes el manifiesto.
@@ -521,6 +567,12 @@ export function validateManifest(manifest, options = {}) {
   // libre son vectores de prompt-injection contra agentes que leen el manifiesto.
   for (const f of findForbiddenControlChars(manifest)) {
     err('FORBIDDEN_CONTROL_CHARS', `${f.path} contiene caracteres de control, invisibles, BiDi o Unicode Tags prohibidos (anti prompt-injection)`);
+  }
+
+  // H-08 (v0.1.3): PII sospechada en texto libre → warning no bloqueante. El
+  // manifiesto es público y firmado (SPEC §9): avisar sin redistribuir el dato.
+  for (const f of findSuspectedPii(manifest)) {
+    warnings.push({ code: 'PII_SUSPECTED', message: `${f.path} podría contener ${f.kind}; es un documento público, elimínalo antes de publicar (SPEC §9)` });
   }
 
   const draft = options.draft === true;
@@ -610,6 +662,9 @@ export function validateManifest(manifest, options = {}) {
         try { parsed = typeof rawUrl === 'string' && !/\s/.test(rawUrl) ? new URL(rawUrl) : null; } catch { parsed = null; }
         if (!parsed || parsed.protocol !== 'https:') {
           err('IDENTITY_SAME_AS_URL', `identity.same_as[${idx}] debe ser una URL https:// válida`);
+        } else if (parsed.username !== '' || parsed.password !== '') {
+          // H-06 (v0.1.3): credenciales embebidas jamás en un documento público y firmado.
+          err('URL_CREDENTIALS', `identity.same_as[${idx}] no debe contener credenciales embebidas (username/password en la URL)`);
         } else if (seenSameAs.has(rawUrl)) {
           err('IDENTITY_SAME_AS_DUPLICATE', `identity.same_as[${idx}] está duplicada: ${rawUrl}`);
         } else {
@@ -673,7 +728,10 @@ export function validateManifest(manifest, options = {}) {
           checkStringLength(proof?.url, `${at}.proofs[${j}].url`, MAX_URL_CHARS);
           let url = null;
           try { url = new URL(proof?.url); } catch { url = null; }
-          if (!url || url.protocol !== 'https:') err('PROOF_NOT_HTTPS', `${at}.proofs[${j}].url debe ser una URL https:// válida`);
+          // Sin whitespace/control en la URL (donde \n/\t no corresponden; el parser los eliminaría en silencio).
+          const urlHasWhitespace = typeof proof?.url === 'string' && /[\s\u0000-\u001F\u007F]/.test(proof.url);
+          if (!url || url.protocol !== 'https:' || urlHasWhitespace) err('PROOF_NOT_HTTPS', `${at}.proofs[${j}].url debe ser una URL https:// válida`);
+          else if (url.username !== '' || url.password !== '') err('URL_CREDENTIALS', `${at}.proofs[${j}].url no debe contener credenciales embebidas (username/password en la URL)`);
           // S5 (v0.1.2): integridad opcional para evidencias estáticas; ausentes = URL dinámica.
           if (isPlainObject(proof) && proof.content_sha256 !== undefined
             && (typeof proof.content_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(proof.content_sha256))) {
@@ -745,7 +803,9 @@ export function validateManifest(manifest, options = {}) {
         checkStringLength(std.evidence_url, `${at}.evidence_url`, MAX_URL_CHARS);
         let url = null;
         try { url = new URL(std.evidence_url); } catch { url = null; }
-        if (!url || url.protocol !== 'https:') err('STANDARD_EVIDENCE_URL', `${at}.evidence_url debe ser una URL https:// válida`);
+        const urlHasWhitespace = typeof std.evidence_url === 'string' && /[\s\u0000-\u001F\u007F]/.test(std.evidence_url);
+        if (!url || url.protocol !== 'https:' || urlHasWhitespace) err('STANDARD_EVIDENCE_URL', `${at}.evidence_url debe ser una URL https:// válida`);
+        else if (url.username !== '' || url.password !== '') err('URL_CREDENTIALS', `${at}.evidence_url no debe contener credenciales embebidas (username/password en la URL)`);
       });
     }
   }
@@ -910,8 +970,12 @@ export function validateManifest(manifest, options = {}) {
         if (Number.isNaN(removedMs)) continue;
         const sinceMs = ymdToMs(cap.published_since);
         const diffDays = wholeDaysBetween(removedMs, sinceMs);
-        if (diffDays >= 0 && diffDays < RELISTING_COOLDOWN_DAYS) {
-          err('COOLDOWN_VIOLATION', `capacidad "${cap.id}" re-publicada a los ${diffDays}d de su retiro (< ${RELISTING_COOLDOWN_DAYS}d de cooldown)`);
+        // H-02 (v0.1.3): sin condicionar a diffDays >= 0 — un published_since
+        // ANTERIOR al retiro también viola el cooldown (si es < removed_at + 180d).
+        if (diffDays < RELISTING_COOLDOWN_DAYS) {
+          err('COOLDOWN_VIOLATION', diffDays >= 0
+            ? `capacidad "${cap.id}" re-publicada a los ${diffDays}d de su retiro (< ${RELISTING_COOLDOWN_DAYS}d de cooldown)`
+            : `capacidad "${cap.id}" re-publicada con published_since (${cap.published_since}) anterior a su retiro (${r.removed_at}): se exige published_since >= removed_at + ${RELISTING_COOLDOWN_DAYS}d`);
         }
       }
     }
