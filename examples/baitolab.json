@@ -104,7 +104,7 @@
     "cadence_limits": {
       "max_follow_ups": 1,
       "follow_up_delay_days": 7,
-      "rejection_cooldown_days": 90
+      "rejection_cooldown_days": 30
     },
     "reciprocity_pact": "Respondemos toda solicitud válida dentro de 48h hábiles. Pedimos confirmar cierre mediante el link firmado."
   },

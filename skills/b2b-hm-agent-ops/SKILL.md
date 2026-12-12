@@ -60,7 +60,7 @@ Propósito: descubrir necesidades abiertas ajenas que calzan con tus capacidades
    - Par con `needs[].status=open` que calza con una capacidad propia → sugiere al humano un contacto *dentro* del intent permitido por el par (`active_need_response`/`contextual_pitch`) y su `cadence_limits`.
    - Manifiesto par próximo a expirar (<14d) o ya expirado → baja su prioridad y sugiere re-chequeo, no contacto insistente.
    - Capacidad par desaparecida antes de 30d desde su `published_since` (visible en su historial público) → señal de inestabilidad: repórtala como observación del historial, no como acusación.
-4. **Respeta siempre** `allowed_intents` y `cadence_limits` del par: si `newsletters_and_marketing=false`, jamás boletines; tras rechazo, cooldown de `rejection_cooldown_days` y cierre confirmado por el `close_path` firmado.
+4. **Respeta siempre** `allowed_intents` y `cadence_limits` del par: si `newsletters_and_marketing=false`, jamás boletines; tras rechazo, cooldown de `rejection_cooldown_days` del par (recomendación oficial del protocolo: **30 días**; distintos de los `follow_up_delay_days` entre seguimientos de una conversación abierta, default 7) y cierre confirmado por el `close_path` firmado. Al componer el propio manifiesto, usa el default recomendado `{ max_follow_ups: 1, follow_up_delay_days: 7, rejection_cooldown_days: 30 }` salvo instrucción contraria del emisor.
 
 ## Rutina `audit-standards` (verificación en vivo)
 

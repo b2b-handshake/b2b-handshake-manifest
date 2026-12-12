@@ -23,7 +23,7 @@ Guía una entrevista corta y deja dos artefactos listos: el borrador `b2b-handsh
 6. **Canal de contacto:** ruta del formulario (default `/b2b`) y ruta de confirmación de cierre (default `/b2b/close`).
 7. **SLA de respuesta** en horas hábiles (1–72; sugiere 24) y **horario hábil** con zona.
 8. **Intents permitidos:** respuesta a necesidad activa, pitch contextual, consultas de alianza, newsletters/marketing (default: todo sí, newsletters no).
-9. **Cadencia:** follow-ups máximos (default 1), días entre follow-ups (default 7), cooldown tras rechazo (default 90).
+9. **Cadencia (recomendación oficial T-214):** follow-ups máximos (default 1), días entre follow-ups de una conversación abierta (default 7) y enfriamiento tras rechazo/cierre (default **30**). No confundirlos: los 7d separan seguimientos; los 30d bloquean re-iniciar contacto tras un rechazo confirmado por el `close_path`.
 10. **Pacto de reciprocidad:** una frase que comprometa al emisor (qué promete responder y qué pide a cambio, p. ej. confirmar cierre con el link firmado).
 
 ## Construcción del borrador

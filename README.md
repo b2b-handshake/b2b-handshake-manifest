@@ -31,6 +31,7 @@ Un archivo JSON público en `https://tu-empresa.com/.well-known/b2b-handshake.js
 | Cooldown tras retirar una capacidad | 180 días |
 | Vigencia del manifiesto (TTL) | 90 días (re-firma trimestral) |
 | SLA máximo de respuesta | 72 horas hábiles |
+| Cadencia recomendada (no constante) | máx. 1 seguimiento cada 7 días; enfriamiento tras rechazo/cierre de 30 días |
 
 Estas reglas no son sugerencias: `tools/validate.js` las exige y cualquier verificador puede comprobarlas contra el historial público (`/.well-known/b2b-changelog.json` y `/.well-known/b2b-history/<hash>.json`).
 

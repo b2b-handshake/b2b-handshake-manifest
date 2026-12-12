@@ -45,7 +45,7 @@ El manifiesto es un objeto JSON con `additionalProperties: false` en todos sus n
 | `contact_policy.response_sla_hours` | Horas **hábiles** máximas de respuesta. Entero 1–72. |
 | `contact_policy.business_hours` | Texto libre, p. ej. `Mon-Fri 09:00-18:00 America/Santiago`. |
 | `contact_policy.allowed_intents` | Booleanos: `active_need_response`, `contextual_pitch`, `partnership_inquiry`, `newsletters_and_marketing`. |
-| `contact_policy.cadence_limits` | `max_follow_ups`, `follow_up_delay_days`, `rejection_cooldown_days`. |
+| `contact_policy.cadence_limits` | `max_follow_ups`, `follow_up_delay_days`, `rejection_cooldown_days`. **Recomendación oficial del protocolo** (decisión del founder 2026-12-12, T-214): `{ max_follow_ups: 1, follow_up_delay_days: 7, rejection_cooldown_days: 30 }`. Son dos mecanismos distintos: `follow_up_delay_days` es la espera mínima **entre seguimientos** de una conversación abierta (7d); `rejection_cooldown_days` es el **enfriamiento tras un rechazo o cierre** confirmado, durante el cual no se re-inicia contacto con ese par (30d recomendado). Valores permitidos: enteros ≥ 0 dentro de los topes de R14 (`max_follow_ups` ≤10, `follow_up_delay_days` ≤90, `rejection_cooldown_days` ≤365); la recomendación no es una constante de gobernanza — a diferencia de `governance.relisting_cooldown_days: 180`, que sí lo es —, pero los emisores **deberían** adoptar 30 salvo motivo declarado en su `reciprocity_pact`. |
 | `contact_policy.reciprocity_pact` | Compromiso en lenguaje natural que el emisor asume. |
 | `governance` | Constantes del protocolo: `capability_lock_days: 30`, `relisting_cooldown_days: 180`. |
 | `trust` | Ver §3. |
