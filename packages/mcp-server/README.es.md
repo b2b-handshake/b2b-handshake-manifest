@@ -39,7 +39,9 @@ Servidor MCP ligero (stdio, JSON-RPC 2.0, cero dependencias) para operar el prot
 
 ## Publicación en directorios
 
-Listo para publicar en npm y directorios MCP: paquete autocontenido sin dependencias (core vendorizado en `lib/core.js`, sincronizado por `scripts/sync-core.mjs` en `prepack`), binario `b2b-handshake-mcp`, `smithery.yaml` incluido y workflow de publicación con tag `mcp-v*` o despacho manual con confirmación `PUBLISH-MCP` (`.github/workflows/publish-mcp.yml` en la raíz del monorepo). Directorios: Smithery (usa `smithery.yaml`), Glama y `modelcontextprotocol/servers`.
+Listo para publicar en npm y directorios MCP: paquete autocontenido sin dependencias (core vendorizado en `lib/core.js`, sincronizado por `scripts/sync-core.mjs` en `prepack`), binario `b2b-handshake-mcp`, `smithery.yaml` incluido y workflow de publicación con tag `mcp-v*` o despacho manual con confirmación `PUBLISH-MCP` (`.github/workflows/publish-mcp.yml` en la raíz del monorepo). MCP Registry (oficial): `io.github.BaitolabStudio/b2b-handshake-mcp` — https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.BaitolabStudio/b2b-handshake-mcp
+
+Directorios: Smithery (usa `smithery.yaml`), Glama y `modelcontextprotocol/servers`.
 
 
 ## Instalación rápida con npx
