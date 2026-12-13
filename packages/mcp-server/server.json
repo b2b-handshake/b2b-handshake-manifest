@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.robgonzalez/b2b-handshake-mcp",
+  "name": "io.github.BaitolabStudio/b2b-handshake-mcp",
   "title": "B2B Handshake Manifest",
   "description": "Verify signed B2B manifests and co-sign handshake receipts before AI outreach.",
   "repository": {
     "url": "https://github.com/b2b-handshake/b2b-handshake-manifest",
     "source": "github"
   },
-  "version": "0.2.1",
+  "version": "0.2.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@b2b-handshake-manifest/mcp",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "transport": {
         "type": "stdio"
       },
