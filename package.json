@@ -1,7 +1,7 @@
 {
   "name": "b2b-handshake-manifest",
   "version": "0.2.0",
-  "description": "B2B Handshake Manifest (B2B-HM/0.2): manifiesto público firmado entre empresas, escalera de adopción Niveles 0/1/2, recibos co-firmados descentralizados y servidor MCP @b2b-handshake/mcp. Cero dependencias.",
+  "description": "B2B Handshake Manifest (B2B-HM/0.2): manifiesto público firmado entre empresas, escalera de adopción Niveles 0/1/2, recibos co-firmados descentralizados y servidor MCP @b2b-handshake-manifest/mcp. Cero dependencias.",
   "license": "MIT",
   "type": "module",
   "private": false,

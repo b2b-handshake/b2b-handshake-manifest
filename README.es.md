@@ -6,7 +6,7 @@
 
 [English](README.md)
 
-Estado: **v0.2**. Los manifiestos `B2B-HM/0.1` siguen siendo válidos; v0.2 suma la escalera de adopción Niveles 0/1/2, los recibos co-firmados y el servidor MCP `@b2b-handshake/mcp`. El formato de firma y las reglas duras ya son estables para adopción temprana.
+Estado: **v0.2**. Los manifiestos `B2B-HM/0.1` siguen siendo válidos; v0.2 suma la escalera de adopción Niveles 0/1/2, los recibos co-firmados y el servidor MCP `@b2b-handshake-manifest/mcp`. El formato de firma y las reglas duras ya son estables para adopción temprana.
 
 ## Principios
 
@@ -101,7 +101,7 @@ b2b-handshake-manifest/
 
 - **Niveles 0/1/2:** Nivel 0 solo descubrimiento (`<link rel="b2b-handshake">` o `<script type="application/b2b-handshake+json">`, sin DNS ni llaves), Nivel 1 estándar (`/.well-known/` + DNS TXT + Ed25519) y Nivel 2 híbrido (`manifest_url` en el TXT DNS para alojar el JSON fuera del CMS). Detalle en `SPEC.md` §12.1.
 - **Recibos co-firmados:** flujo de 2 pasos `HandshakeRequest` → `HandshakeReceipt` (`tools/receipt-create.js`, `receipt-accept.js`, `receipt-verify.js`), publicación voluntaria en `/.well-known/b2b-handshakes.json` y rechazo neutral sin penalización. Ver `SPEC.md` §12.2.
-- **MCP:** servidor `@b2b-handshake/mcp` en `packages/mcp-server` (llave privada aislada fuera del LLM, confirmación humana obligatoria al aceptar) y skills `b2b-prospector-agent` / `b2b-handshake-manager`.
+- **MCP:** servidor `@b2b-handshake-manifest/mcp` en `packages/mcp-server` (llave privada aislada fuera del LLM, confirmación humana obligatoria al aceptar) y skills `b2b-prospector-agent` / `b2b-handshake-manager`.
 
 ## Licencia
 

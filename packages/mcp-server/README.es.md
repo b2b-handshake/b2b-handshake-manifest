@@ -1,4 +1,4 @@
-# @b2b-handshake/mcp
+# @b2b-handshake-manifest/mcp
 
 [English](README.md)
 
@@ -44,7 +44,7 @@ Listo para publicar en npm y directorios MCP: paquete autocontenido sin dependen
 
 ## Instalación rápida con npx
 
-Sin clonar nada, cualquier cliente MCP puede lanzar el servidor con `npx -y @b2b-handshake/mcp`. `B2B_HM_PRIVATE_KEY_PATH` es **opcional**: solo lo necesitan las tools `create_handshake_request` / `accept_handshake_request`; `verify_b2b_domain` y `check_prospect_fit` funcionan sin llave.
+Sin clonar nada, cualquier cliente MCP puede lanzar el servidor con `npx -y @b2b-handshake-manifest/mcp`. `B2B_HM_PRIVATE_KEY_PATH` es **opcional**: solo lo necesitan las tools `create_handshake_request` / `accept_handshake_request`; `verify_b2b_domain` y `check_prospect_fit` funcionan sin llave.
 
 ### Claude Desktop (`claude_desktop_config.json`; macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`)
 
@@ -53,7 +53,7 @@ Sin clonar nada, cualquier cliente MCP puede lanzar el servidor con `npx -y @b2b
   "mcpServers": {
     "b2b-handshake": {
       "command": "npx",
-      "args": ["-y", "@b2b-handshake/mcp"],
+      "args": ["-y", "@b2b-handshake-manifest/mcp"],
       "env": {
         "B2B_HM_DOMAIN": "tuempresa.com",
         "B2B_HM_PRIVATE_KEY_PATH": "/ruta/absoluta/a/tuempresa.com.private.pem"
@@ -70,7 +70,7 @@ Sin clonar nada, cualquier cliente MCP puede lanzar el servidor con `npx -y @b2b
   "mcpServers": {
     "b2b-handshake": {
       "command": "npx",
-      "args": ["-y", "@b2b-handshake/mcp"],
+      "args": ["-y", "@b2b-handshake-manifest/mcp"],
       "env": {
         "B2B_HM_DOMAIN": "tuempresa.com",
         "B2B_HM_PRIVATE_KEY_PATH": "/ruta/absoluta/a/tuempresa.com.private.pem"
@@ -88,7 +88,7 @@ Sin clonar nada, cualquier cliente MCP puede lanzar el servidor con `npx -y @b2b
   "mcp": {
     "b2b-handshake": {
       "type": "local",
-      "command": ["npx", "-y", "@b2b-handshake/mcp"],
+      "command": ["npx", "-y", "@b2b-handshake-manifest/mcp"],
       "environment": {
         "B2B_HM_DOMAIN": "tuempresa.com",
         "B2B_HM_PRIVATE_KEY_PATH": "/ruta/absoluta/a/tuempresa.com.private.pem"
@@ -106,7 +106,7 @@ Sin clonar nada, cualquier cliente MCP puede lanzar el servidor con `npx -y @b2b
   "mcpServers": {
     "b2b-handshake": {
       "command": "npx",
-      "args": ["-y", "@b2b-handshake/mcp"],
+      "args": ["-y", "@b2b-handshake-manifest/mcp"],
       "env": {
         "B2B_HM_DOMAIN": "tuempresa.com",
         "B2B_HM_PRIVATE_KEY_PATH": "/ruta/absoluta/a/tuempresa.com.private.pem"

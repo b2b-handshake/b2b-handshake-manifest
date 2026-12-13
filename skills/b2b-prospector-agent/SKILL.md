@@ -9,7 +9,7 @@ Nunca envíes un correo en frío a un dominio sin haber leído primero su manifi
 
 ## Descubrimiento (escalera de adopción)
 
-Con `@b2b-handshake/mcp` — tool `verify_b2b_domain` — o con `discoverManifest()` del core. La cascada es:
+Con `@b2b-handshake-manifest/mcp` — tool `verify_b2b_domain` — o con `discoverManifest()` del core. La cascada es:
 
 1. **Nivel 1:** `https://<dominio>/.well-known/b2b-handshake.json` + firma Ed25519 anclada en DNS TXT `_b2b-hm.<dominio>`. Estado: *Verified*.
 2. **Nivel 2:** TXT DNS con `manifest_url=https://…` (alojamiento delegado: GitHub Pages/Gist/R2). Misma validez criptográfica que Nivel 1. Estado: *Verified (DNS-Delegated)*.

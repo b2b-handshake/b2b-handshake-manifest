@@ -254,6 +254,6 @@ Señalización web complementaria (mecanismos oficiales de descubrimiento): `<li
 
 Herramientas: `tools/receipt-create.js`, `tools/receipt-accept.js` (exige `--confirm-human`), `tools/receipt-verify.js`; transporte compacto `#accept=<base64url>` para el flujo web sin IA.
 
-### 12.3 Servidor MCP `@b2b-handshake/mcp` y skills
+### 12.3 Servidor MCP `@b2b-handshake-manifest/mcp` y skills
 
 `packages/mcp-server` (stdio, cero dependencias) reutiliza este core: `verify_b2b_domain`, `check_prospect_fit`, `create_handshake_request` y `accept_handshake_request`. La llave privada vive solo en `$B2B_HM_PRIVATE_KEY_PATH` del proceso servidor — nunca en el contexto del LLM — y aceptar exige confirmación humana explícita (`userConfirmed=true` vía la UI del host; sin ella, vista previa y ninguna firma). Skills que gobiernan su uso: `skills/b2b-prospector-agent/SKILL.md` (descubrir antes de contactar) y `skills/b2b-handshake-manager/SKILL.md` (gestión de recibos en dos pasos).

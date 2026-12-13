@@ -4,7 +4,7 @@
 >
 > **ES:** [Lee la versión en español](README.es.md)
 
-Status: **v0.2**. `B2B-HM/0.1` manifests remain fully valid; v0.2 adds the Level 0/1/2 adoption ladder, co-signed receipts, and the `@b2b-handshake/mcp` server. The signing format and hard rules are stable for early adoption.
+Status: **v0.2**. `B2B-HM/0.1` manifests remain fully valid; v0.2 adds the Level 0/1/2 adoption ladder, co-signed receipts, and the `@b2b-handshake-manifest/mcp` server. The signing format and hard rules are stable for early adoption.
 
 ## Principles
 
@@ -86,7 +86,7 @@ b2b-handshake-manifest/
 │   ├── receipt-accept.js           # Step 2: verify + co-sign (requires --confirm-human)
 │   └── receipt-verify.js           # Verify a receipt (+ anti-Sybil audit mode)
 ├── packages/
-│   └── mcp-server/                 # @b2b-handshake/mcp (self-contained stdio server)
+│   └── mcp-server/                 # @b2b-handshake-manifest/mcp (self-contained stdio server)
 ├── examples/
 │   └── baitolab.json               # Case zero: reference draft manifest (signing input)
 └── skills/
@@ -110,10 +110,10 @@ b2b-handshake-manifest/
 
 - **Levels 0/1/2:** Level 0 is discovery-only (`<link rel="b2b-handshake">` or `<script type="application/b2b-handshake+json">`, no DNS or keys), Level 1 is the standard (`/.well-known/` + DNS TXT + Ed25519), and Level 2 is hybrid (`manifest_url` in the DNS TXT lets you host the JSON outside your CMS). Details in `SPEC.md` §12.1.
 - **Co-signed receipts:** two-step flow `HandshakeRequest` → `HandshakeReceipt` (`tools/receipt-create.js`, `receipt-accept.js`, `receipt-verify.js`), voluntary publication at `/.well-known/b2b-handshakes.json`, and neutral rejection with no penalty. See `SPEC.md` §12.2.
-- **MCP server:** `@b2b-handshake/mcp` in [`packages/mcp-server`](packages/mcp-server/README.md) (private key isolated outside the LLM, mandatory human confirmation when accepting). Quick start:
+- **MCP server:** `@b2b-handshake-manifest/mcp` in [`packages/mcp-server`](packages/mcp-server/README.md) (private key isolated outside the LLM, mandatory human confirmation when accepting). Quick start:
 
 ```bash
-npx -y @b2b-handshake/mcp
+npx -y @b2b-handshake-manifest/mcp
 ```
 
 Per-client configuration for Claude Desktop, Cursor, OpenCode, and Windsurf lives in [`packages/mcp-server/README.md`](packages/mcp-server/README.md); the `b2b-prospector-agent` and `b2b-handshake-manager` skills govern agent behavior.

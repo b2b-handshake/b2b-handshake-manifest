@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @b2b-handshake/mcp — servidor MCP (stdio, JSON-RPC 2.0) para B2B-HM v0.2.
+// @b2b-handshake-manifest/mcp — servidor MCP (stdio, JSON-RPC 2.0) para B2B-HM v0.2.
 // Cero dependencias: usa el core vendorizado en ./lib/core.js (sincronizado por scripts/sync-core.mjs en prepack).
 // SEGURIDAD: la llave privada se lee SOLO desde $B2B_HM_PRIVATE_KEY_PATH en el
 // proceso del servidor; jamás se devuelve en respuestas ni entra al contexto
@@ -224,7 +224,7 @@ export async function handleRequest(msg, ctx = {}) {
   try {
     if (msg.method === 'initialize') {
       const requested = msg.params?.protocolVersion;
-      return { jsonrpc: '2.0', id, result: { protocolVersion: requested ?? '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: '@b2b-handshake/mcp', version: '0.2.0' } } };
+      return { jsonrpc: '2.0', id, result: { protocolVersion: requested ?? '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: '@b2b-handshake-manifest/mcp', version: '0.2.0' } } };
     }
     if (msg.method === 'ping') return { jsonrpc: '2.0', id, result: {} };
     if (msg.method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOLS } };

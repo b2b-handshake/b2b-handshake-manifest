@@ -1,4 +1,4 @@
-// Smoke stdio del servidor MCP @b2b-handshake/mcp (T-216): initialize + tools/list.
+// Smoke stdio del servidor MCP @b2b-handshake-manifest/mcp (T-216): initialize + tools/list.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
@@ -30,7 +30,7 @@ test('mcp stdio: initialize responde serverInfo y tools/list declara las 4 tools
     proc.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
   const init = lines.find((l) => l.id === 1);
-  assert.equal(init.result.serverInfo.name, '@b2b-handshake/mcp');
+  assert.equal(init.result.serverInfo.name, '@b2b-handshake-manifest/mcp');
   const list = lines.find((l) => l.id === 2);
   assert.deepEqual(list.result.tools.map((t) => t.name), [
     'verify_b2b_domain', 'check_prospect_fit', 'create_handshake_request', 'accept_handshake_request',

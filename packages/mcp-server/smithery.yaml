@@ -22,7 +22,7 @@ configSchema:
 commandFunction: |
   (config) => ({
     command: "npx",
-    args: ["-y", "@b2b-handshake/mcp"],
+    args: ["-y", "@b2b-handshake-manifest/mcp"],
     env: {
       ...(config.B2B_HM_PRIVATE_KEY_PATH ? { B2B_HM_PRIVATE_KEY_PATH: config.B2B_HM_PRIVATE_KEY_PATH } : {}),
       ...(config.B2B_HM_DOMAIN ? { B2B_HM_DOMAIN: config.B2B_HM_DOMAIN } : {})
