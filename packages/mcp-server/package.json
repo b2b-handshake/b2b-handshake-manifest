@@ -1,7 +1,7 @@
 {
   "name": "@b2b-handshake-manifest/mcp",
-  "version": "0.2.2",
-  "mcpName": "io.github.BaitolabStudio/b2b-handshake-mcp",
+  "version": "0.2.3",
+  "mcpName": "io.github.b2b-handshake/b2b-handshake-mcp",
   "description": "MCP server for B2B-HM v0.2: domain discovery and verification across adoption Levels 0/1/2, prospect-fit checks, and co-signed handshake receipts. Zero dependencies, self-contained stdio server.",
   "license": "MIT",
   "type": "module",
