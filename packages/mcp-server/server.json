@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.robgonzalez/b2b-handshake-mcp",
+  "title": "B2B Handshake Manifest",
+  "description": "Verify signed B2B manifests and co-sign handshake receipts before AI outreach.",
+  "repository": {
+    "url": "https://github.com/b2b-handshake/b2b-handshake-manifest",
+    "source": "github"
+  },
+  "version": "0.2.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@b2b-handshake-manifest/mcp",
+      "version": "0.2.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "B2B_HM_DOMAIN",
+          "description": "Your domain (required only to create or accept handshake requests)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "B2B_HM_PRIVATE_KEY_PATH",
+          "description": "Optional path to your Ed25519 private key PEM (only for create/accept tools; never exposed to the LLM)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

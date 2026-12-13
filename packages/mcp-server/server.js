@@ -224,7 +224,7 @@ export async function handleRequest(msg, ctx = {}) {
   try {
     if (msg.method === 'initialize') {
       const requested = msg.params?.protocolVersion;
-      return { jsonrpc: '2.0', id, result: { protocolVersion: requested ?? '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: '@b2b-handshake-manifest/mcp', version: '0.2.0' } } };
+      return { jsonrpc: '2.0', id, result: { protocolVersion: requested ?? '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: '@b2b-handshake-manifest/mcp', version: '0.2.1' } } };
     }
     if (msg.method === 'ping') return { jsonrpc: '2.0', id, result: {} };
     if (msg.method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
