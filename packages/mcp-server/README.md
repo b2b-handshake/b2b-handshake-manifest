@@ -108,7 +108,7 @@ npm pack                 # in packages/mcp-server: syncs lib/core.js (prepack) a
 
 - npm: `npm publish --access public` from this directory (the release workflow `.github/workflows/publish-mcp.yml` automates it via manual dispatch with `PUBLISH-MCP` confirmation or a `mcp-v*` tag, using `NPM_TOKEN` secrets).
 - Smithery: reads `smithery.yaml` (included in this package and at the repository root).
-- MCP Registry (official): `io.github.BaitolabStudio/b2b-handshake-mcp` — https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.BaitolabStudio/b2b-handshake-mcp
+- MCP Registry (official): `io.github.b2b-handshake/b2b-handshake-mcp` — https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.b2b-handshake/b2b-handshake-mcp
 - Glama and `modelcontextprotocol/servers`: list from this README/package metadata (`homepage`, `keywords`, repository).
 
 ## License
