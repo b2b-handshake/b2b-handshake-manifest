@@ -1,13 +1,44 @@
 {
   "name": "@b2b-handshake/mcp",
   "version": "0.2.0",
-  "description": "Servidor MCP (stdio) para B2B-HM v0.2: descubrimiento y verificación de dominios (Niveles 0/1/2), fit de prospección y recibos co-firmados con confirmación humana. Cero dependencias; reutiliza el core del paquete b2b-handshake-manifest.",
+  "description": "MCP server for B2B-HM v0.2: domain discovery and verification across adoption Levels 0/1/2, prospect-fit checks, and co-signed handshake receipts. Zero dependencies, self-contained stdio server.",
   "license": "MIT",
   "type": "module",
   "private": false,
-  "engines": { "node": ">=20" },
-  "bin": { "b2b-hm-mcp": "./server.js" },
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "b2b-handshake-mcp": "./bin/cli.js"
+  },
   "main": "./server.js",
-  "files": ["server.js", "README.md"],
-  "keywords": ["mcp", "b2b", "handshake", "manifest", "ed25519", "well-known", "agent-interop"]
+  "files": [
+    "bin",
+    "lib",
+    "server.js",
+    "README.md",
+    "README.es.md",
+    "LICENSE",
+    "smithery.yaml"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Robgonzalez/baitolab-landing-v2.git",
+    "directory": "internal/b2b-handshake-manifest/packages/mcp-server"
+  },
+  "homepage": "https://b2b-handshake.github.io",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "b2b",
+    "well-known",
+    "ed25519",
+    "ai-agents",
+    "llms-txt"
+  ],
+  "scripts": {
+    "start": "node bin/cli.js",
+    "test": "node --test test/*.test.js",
+    "prepack": "node scripts/sync-core.mjs"
+  }
 }

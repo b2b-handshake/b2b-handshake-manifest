@@ -1,108 +1,125 @@
 # B2B Handshake Manifest (B2B-HM)
 
-> **ES:** Manifiesto público firmado con el que una empresa declara qué ofrece, qué busca y bajo qué reglas acepta contacto B2B — para que humanos y agentes de IA se contacten de par a par con menos incertidumbre.
+> **EN:** A signed public manifest where a company declares what it offers, what it needs, and under what rules it accepts B2B contact — so humans and AI agents can reach out peer to peer with less uncertainty.
 >
-> **EN:** A signed public manifest where a company declares what it offers, what it needs, and under what rules it accepts B2B contact.
+> **ES:** [Lee la versión en español](README.es.md)
 
-Estado: **v0.1 experimental** (`B2B-HM/0.1`). La especificación puede ajustarse en revisiones menores; el formato de firma y las reglas duras ya son estables para adopción temprana.
+Status: **v0.2**. `B2B-HM/0.1` manifests remain fully valid; v0.2 adds the Level 0/1/2 adoption ladder, co-signed receipts, and the `@b2b-handshake/mcp` server. The signing format and hard rules are stable for early adoption.
 
-## Principios
+## Principles
 
-- **100% gratuito, abierto, descentralizado y neutral.** No es un producto comercial ni un embudo de ventas; no pertenece a ninguna empresa ni depende de un servidor central. Cualquiera puede adoptar, verificar o implementar el protocolo sin pedir permiso.
-- **Cultura de listas blancas.** *«Olvidemos las listas negras, hagamos listas blancas.»* El manifiesto premia y da visibilidad a quienes hacen las cosas bien: oferta verificable, tiempos de respuesta declarados y compromisos de permanencia.
-- **Menos ruido, mejores conversaciones.** Cada participante declara de antemano si acepta contexto, pitches o newsletters — y con qué cadencia. Los agentes de IA dejan de adivinar y las empresas dejan de recibir contacto no calificado.
+- **100% free, open, decentralized, and neutral.** It is not a commercial product or a sales funnel; it belongs to no company and depends on no central server. Anyone may adopt, verify, or implement the protocol without asking permission.
+- **Whitelist culture.** *"Forget blacklists — let's do whitelists."* The manifest rewards and gives visibility to those who do things well: verifiable offers, declared response times, and permanence commitments.
+- **Less noise, better conversations.** Each participant declares upfront whether they accept context, pitches, or newsletters — and at what cadence. AI agents stop guessing, and companies stop receiving unqualified contact.
 
-## Qué es un manifiesto
+## What a manifest is
 
-Un archivo JSON público en `https://tu-empresa.com/.well-known/b2b-handshake.json`, firmado con Ed25519 y anclado a tu dominio mediante un registro DNS TXT. Contiene:
+A public JSON file at `https://your-company.com/.well-known/b2b-handshake.json`, Ed25519-signed and anchored to your domain via a DNS TXT record. It contains:
 
-- **Identidad** verificable (`identity`): quién eres, bajo qué dominio operas.
-- **Capacidades** (`capabilities`, máx. 5): qué ofreces, cada una con evidencia enlazable (`proofs`).
-- **Necesidades** (`needs`): qué estás buscando activamente.
-- **Política de contacto** (`contact_policy`): SLA de respuesta (≤72 h hábiles), horarios, intents permitidos y límites de cadencia.
-- **Confianza** (`trust`): llave pública, hash SHA-256 del contenido, firma y cadena con el manifiesto anterior.
+- **Verifiable identity** (`identity`): who you are and under which domain you operate.
+- **Capabilities** (`capabilities`, max. 5): what you offer, each with linkable evidence (`proofs`).
+- **Needs** (`needs`): what you are actively looking for.
+- **Contact policy** (`contact_policy`): response SLA (≤72 business hours), business hours, allowed intents, and cadence limits.
+- **Trust** (`trust`): public key, SHA-256 hash of the content, signature, and chain to the previous manifest.
 
-## Reglas duras
+## Hard rules
 
-| Regla | Valor |
+| Rule | Value |
 |---|---|
-| Capacidades principales | máx. 5, cada una con ≥1 proof HTTPS |
-| Permanencia mínima por capacidad nueva (lock) | 30 días |
-| Cooldown tras retirar una capacidad | 180 días |
-| Vigencia del manifiesto (TTL) | 90 días (re-firma trimestral) |
-| SLA máximo de respuesta | 72 horas hábiles |
-| Cadencia recomendada (no constante) | máx. 1 seguimiento cada 7 días; enfriamiento tras rechazo/cierre de 30 días |
+| Core capabilities | max. 5, each with ≥1 HTTPS proof |
+| Minimum stay for a new capability (lock) | 30 days |
+| Cooldown after removing a capability | 180 days |
+| Manifest validity (TTL) | 90 days (quarterly re-signing) |
+| Maximum response SLA | 72 business hours |
+| Recommended cadence (not a constant) | max. 1 follow-up every 7 days; 30-day cooldown after rejection/close |
 
-Estas reglas no son sugerencias: `tools/validate.js` las exige y cualquier verificador puede comprobarlas contra el historial público (`/.well-known/b2b-changelog.json` y `/.well-known/b2b-history/<hash>.json`).
+These rules are not suggestions: `tools/validate.js` enforces them, and any verifier can check them against the public history (`/.well-known/b2b-changelog.json` and `/.well-known/b2b-history/<hash>.json`).
 
-## Adopción en 2 niveles
+## Adoption in 2 steps
 
-### Nivel 1 — Publicar tu manifiesto (5 minutos)
+### Step 1 — Publish your manifest (5 minutes)
 
-Ver guía guiada en [`skills/b2b-hm-setup/SKILL.md`](skills/b2b-hm-setup/SKILL.md) (pensada para que un agente de IA la siga contigo):
+See the guided walkthrough in [`skills/b2b-hm-setup/SKILL.md`](skills/b2b-hm-setup/SKILL.md) (designed for an AI agent to follow with you):
 
 ```bash
-# 1. Genera tu par de llaves Ed25519 (la privada queda local, 0600, fuera del repo)
-node tools/keygen.js tu-empresa.com --out-dir ~/.b2b-hm/keys
+# 1. Generate your Ed25519 key pair (the private key stays local, 0600, out of the repo)
+node tools/keygen.js your-company.com --out-dir ~/.b2b-hm/keys
 
-# 2. Crea el TXT que imprime el comando en tu DNS:
-#    Host: _b2b-hm.tu-empresa.com   Valor: v=b2b-hm0.1; k=ed25519; p=<llave pública>
+# 2. Create the TXT the command prints in your DNS:
+#    Host: _b2b-hm.your-company.com   Value: v=b2b-hm0.1; k=ed25519; p=<public key>
 
-# 3. Completa tu manifiesto como borrador (status: "draft"; examples/baitolab.json
-#    es un caso real de referencia), valídalo y revisa el pre-vuelo de impacto:
-node tools/validate.js tu-manifiesto.draft.json --draft
-node tools/sign.js tu-manifiesto.draft.json --dry-run
+# 3. Complete your manifest as a draft (status: "draft"; examples/baitolab.json
+#    is a real reference case), validate it, and review the impact preflight:
+node tools/validate.js your-manifest.draft.json --draft
+node tools/sign.js your-manifest.draft.json --dry-run
 
-# 4. Con tu confirmación explícita, promuévelo y fírmalo (draft → published):
-node tools/sign.js tu-manifiesto.draft.json --key ~/.b2b-hm/keys/tu-empresa.com.private.pem --approve
+# 4. With your explicit confirmation, promote and sign it (draft -> published):
+node tools/sign.js your-manifest.draft.json --key ~/.b2b-hm/keys/your-company.com.private.pem --approve
 
-# 5. Valida contra tu DNS y publica el resultado firmado en /.well-known/
+# 5. Validate against your DNS and publish the signed result at /.well-known/
 node tools/validate.js b2b-handshake.json --dns
 ```
 
-### Nivel 2 — Operación con agentes
+### Step 2 — Agent-assisted operation
 
-Para operadores que ya publicaron: base local de historial, re-firmas trimestrales, libro de cooldowns y *Radar Local* de pares. Guía en [`skills/b2b-hm-agent-ops/SKILL.md`](skills/b2b-hm-agent-ops/SKILL.md). La especificación completa está en [`SPEC.md`](SPEC.md).
+For operators who already published: local history base, quarterly re-signings, cooldown ledger, and a local peer *Radar*. Guide in [`skills/b2b-hm-agent-ops/SKILL.md`](skills/b2b-hm-agent-ops/SKILL.md). The full specification lives in [`SPEC.md`](SPEC.md).
 
-## Estructura del repo
+## Repository structure
 
 ```text
 b2b-handshake-manifest/
-├── README.md                       # Este archivo
-├── SPEC.md                         # Especificación técnica B2B-HM/0.1
+├── README.md                       # This file (English)
+├── README.es.md                    # Spanish version
+├── SPEC.md                         # Technical specification (B2B-HM/0.1 + v0.2 §12)
 ├── LICENSE                         # MIT
 ├── schema/
-│   └── b2b-handshake.schema.json   # JSON Schema estricto (2020-12)
+│   ├── b2b-handshake.schema.json        # Strict JSON Schema 0.1 (2020-12)
+│   ├── b2b-handshake-0.2.schema.json    # v0.2 manifest schema (reputation, levels)
+│   ├── b2b-handshake-request-0.2.schema.json  # HandshakeRequest
+│   └── b2b-handshake-receipt-0.2.schema.json  # HandshakeReceipt
 ├── tools/
-│   ├── lib/core.js                 # Canonización, hash, firma y reglas duras
-│   ├── keygen.js                   # Genera par Ed25519 + línea DNS TXT
-│   ├── sign.js                     # Firma, encadena previous_hash y guarda snapshot
-│   └── validate.js                 # Validador de reglas duras (+ DNS opcional)
+│   ├── lib/core.js                 # Canonicalization, hash, signing, hard rules, discovery, receipts
+│   ├── keygen.js                   # Generates Ed25519 pair + DNS TXT line
+│   ├── sign.js                     # Signs, chains previous_hash, stores snapshot
+│   ├── validate.js                 # Hard-rule validator (+ optional DNS)
+│   ├── receipt-create.js           # Step 1: create a handshake request
+│   ├── receipt-accept.js           # Step 2: verify + co-sign (requires --confirm-human)
+│   └── receipt-verify.js           # Verify a receipt (+ anti-Sybil audit mode)
+├── packages/
+│   └── mcp-server/                 # @b2b-handshake/mcp (self-contained stdio server)
 ├── examples/
-│   └── baitolab.json               # Caso cero: borrador draft de referencia (entrada de firma)
+│   └── baitolab.json               # Case zero: reference draft manifest (signing input)
 └── skills/
-    ├── b2b-hm-setup/SKILL.md       # Nivel 1: entrevista de 5 min → manifiesto + /b2b
-    └── b2b-hm-agent-ops/SKILL.md   # Nivel 2: operación, SLAs, cooldowns y Radar Local
+    ├── b2b-hm-setup/SKILL.md       # Step 1: 5-min interview -> manifest + /b2b
+    ├── b2b-hm-agent-ops/SKILL.md   # Step 2: operation, SLAs, cooldowns, local Radar
+    ├── b2b-prospector-agent/SKILL.md  # Discover before contacting anyone
+    └── b2b-handshake-manager/SKILL.md # Two-step co-signed receipt management
 ```
 
-## Seguridad
+## Security
 
-- La llave privada **nunca** entra a git, a un manifiesto ni a un chat. Quien la tenga puede firmar como tu dominio.
-- El TXT DNS solo expone la llave *pública*: sirve para que cualquiera verifique tus manifiestos sin confiar en un intermediario.
-- `sign.js` se niega a firmar borradores incompletos y manifiestos que no pasan las reglas duras (falla cerrado).
+- The private key **never** enters git, a manifest, or a chat. Whoever holds it can sign as your domain.
+- The DNS TXT only exposes the *public* key: anyone can verify your manifests without trusting an intermediary.
+- `sign.js` refuses to sign incomplete drafts and manifests that fail the hard rules (fail-closed).
 
-## Caso cero
+## Case zero
 
-`examples/baitolab.json` es el primer manifiesto real: el de [Baitolab](https://baitolab.cl), implementación de referencia del protocolo. Hoy vive como borrador `status: "draft"` (sin firma ni hash, relojes inactivos): se valida con `validate --draft`, se revisa con `sign --dry-run` y solo se sella con `sign --approve` tras la revisión final del emisor. Recién entonces su versión firmada se genera en `dist/.well-known/` (manifiesto vigente, `b2b-changelog.json` e historial por hash) para publicarla en el dominio, junto con la carga del TXT DNS `_b2b-hm`.
+`examples/baitolab.json` is the first real manifest: [Baitolab](https://baitolab.cl)'s, the protocol's reference implementation. In this repo it lives as a `status: "draft"` input (unsigned, clocks inactive): validate it with `validate --draft`, review with `sign --dry-run`, and seal it only with `sign --approve` after the emitter's final review. The signed, published version lives at `https://baitolab.cl/.well-known/b2b-handshake.json` (anchored by DNS TXT `_b2b-hm.baitolab.cl`).
 
-## v0.2 — escalera de adopción y recibos co-firmados
+## v0.2 — adoption ladder and co-signed receipts
 
-- **Niveles 0/1/2:** Nivel 0 solo descubrimiento (`<link rel="b2b-handshake">` o `<script type="application/b2b-handshake+json">`, sin DNS ni llaves), Nivel 1 estándar (`/.well-known/` + DNS TXT + Ed25519) y Nivel 2 híbrido (`manifest_url` en el TXT DNS para alojar el JSON fuera del CMS). Detalle en `SPEC.md` §12.1.
-- **Recibos co-firmados:** flujo de 2 pasos `HandshakeRequest` → `HandshakeReceipt` (`tools/receipt-create.js`, `receipt-accept.js`, `receipt-verify.js`), publicación voluntaria en `/.well-known/b2b-handshakes.json` y rechazo neutral sin penalización. Ver `SPEC.md` §12.2.
-- **MCP:** servidor `@b2b-handshake/mcp` en `packages/mcp-server` (llave privada aislada fuera del LLM, confirmación humana obligatoria al aceptar) y skills `b2b-prospector-agent` / `b2b-handshake-manager`.
+- **Levels 0/1/2:** Level 0 is discovery-only (`<link rel="b2b-handshake">` or `<script type="application/b2b-handshake+json">`, no DNS or keys), Level 1 is the standard (`/.well-known/` + DNS TXT + Ed25519), and Level 2 is hybrid (`manifest_url` in the DNS TXT lets you host the JSON outside your CMS). Details in `SPEC.md` §12.1.
+- **Co-signed receipts:** two-step flow `HandshakeRequest` → `HandshakeReceipt` (`tools/receipt-create.js`, `receipt-accept.js`, `receipt-verify.js`), voluntary publication at `/.well-known/b2b-handshakes.json`, and neutral rejection with no penalty. See `SPEC.md` §12.2.
+- **MCP server:** `@b2b-handshake/mcp` in [`packages/mcp-server`](packages/mcp-server/README.md) (private key isolated outside the LLM, mandatory human confirmation when accepting). Quick start:
 
-## Licencia
+```bash
+npx -y @b2b-handshake/mcp
+```
 
-MIT — ver [`LICENSE`](LICENSE). Úsalo, impleméntalo y publícalo libremente; si adoptas el protocolo, una atestación de par en tu manifiesto (`trust.peer_attestations`) es bienvenida, nunca obligatoria.
+Per-client configuration for Claude Desktop, Cursor, OpenCode, and Windsurf lives in [`packages/mcp-server/README.md`](packages/mcp-server/README.md); the `b2b-prospector-agent` and `b2b-handshake-manager` skills govern agent behavior.
 
-> Este protocolo describe un formato técnico y reglas de convivencia comercial. No constituye asesoría legal ni garantía sobre las empresas que lo adoptan: verifica siempre el manifiesto, su historial y la evidencia enlazada.
+## License
+
+MIT — see [`LICENSE`](LICENSE). Use it, implement it, and publish freely; if you adopt the protocol, a peer attestation in your manifest (`trust.peer_attestations`) is welcome, never mandatory.
+
+> This protocol describes a technical format and rules for commercial coexistence. It is not legal advice nor a guarantee about the companies adopting it: always verify the manifest, its history, and the linked evidence.

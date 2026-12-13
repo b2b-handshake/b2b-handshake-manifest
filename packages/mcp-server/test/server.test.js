@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
-const SERVER = fileURLToPath(new URL('../server.js', import.meta.url));
+const SERVER = fileURLToPath(new URL('../bin/cli.js', import.meta.url));
 
 test('mcp stdio: initialize responde serverInfo y tools/list declara las 4 tools', async () => {
   const proc = spawn(process.execPath, [SERVER], { env: { ...process.env }, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -35,5 +35,5 @@ test('mcp stdio: initialize responde serverInfo y tools/list declara las 4 tools
   assert.deepEqual(list.result.tools.map((t) => t.name), [
     'verify_b2b_domain', 'check_prospect_fit', 'create_handshake_request', 'accept_handshake_request',
   ]);
-  assert.ok(join(SERVER).endsWith('server.js'));
+  assert.ok(join(SERVER).endsWith('cli.js'));
 });

@@ -1,44 +1,115 @@
 # @b2b-handshake/mcp
 
-Servidor MCP ligero (stdio, JSON-RPC 2.0, cero dependencias) para operar el protocolo B2B-HM v0.2 desde cualquier cliente MCP (Claude, Cursor, OpenCode…): descubrimiento de dominios por la escalera Niveles 0/1/2, verificación criptográfica contra DNS TXT, fit de prospección contra `needs` declaradas y recibos co-firmados en dos pasos.
+[Español](README.es.md)
 
-## Herramientas
+Lightweight MCP server (stdio, JSON-RPC 2.0, zero dependencies) to operate the B2B-HM v0.2 protocol from any MCP client (Claude, Cursor, OpenCode, Windsurf…): domain discovery across the Level 0/1/2 adoption ladder, cryptographic verification against DNS TXT, prospect-fit checks against declared `needs`, and two-step co-signed handshake receipts.
 
-| Tool | Qué hace |
+The package is **self-contained**: the protocol core is vendored at `lib/core.js` (kept in sync from the monorepo by `scripts/sync-core.mjs` on `prepack`; do not edit it by hand — edit `tools/lib/core.js` in the monorepo instead).
+
+## Tools
+
+| Tool | What it does |
 |---|---|
-| `verify_b2b_domain` | `discoverManifest` (Nivel 1 `/.well-known/` → Nivel 2 `manifest_url` en DNS → Nivel 0 `<link>`/`<script>` embebido), valida firma Ed25519 + DNS cuando aplica y audita `/.well-known/b2b-handshakes.json` con métricas anti-Sybil. |
-| `check_prospect_fit` | Compara una oferta con las `needs` abiertas declaradas, respetando `allowed_intents` y `rejection_cooldown_days` (30d por defecto). |
-| `create_handshake_request` | Crea y firma una `HandshakeRequest` (Paso 1) y devuelve el paquete listo para enviar (JSON + prompt para agente + enlace `#accept=`). |
-| `accept_handshake_request` | Verifica la solicitud entrante contra el DNS del iniciador y la co-firma (Paso 2) **solo con `userConfirmed=true`** (guardarraíl anti prompt-injection: el host debe pedir confirmación humana explícita en su UI). Sin confirmación devuelve una vista previa y no firma. |
+| `verify_b2b_domain` | `discoverManifest` (Level 1 `/.well-known/` → Level 2 `manifest_url` in DNS TXT → Level 0 `<link>`/embedded `<script>`), validates the Ed25519 signature + DNS TXT when applicable, and audits `/.well-known/b2b-handshakes.json` with anti-Sybil metrics. |
+| `check_prospect_fit` | Compares an offer against the target domain's open `needs`, respecting `allowed_intents` and `rejection_cooldown_days` (30 days by default). |
+| `create_handshake_request` | Creates and signs a `HandshakeRequest` (Step 1) and returns the send-ready package (JSON + agent prompt + `#accept=` link). |
+| `accept_handshake_request` | Verifies an incoming request against the initiator's DNS and co-signs it (Step 2) **only with `userConfirmed=true`** (anti-prompt-injection guardrail: the host must ask the user first). Without confirmation it returns a preview and signs nothing. |
 
-## Seguridad operativa
+## Quick start (npx)
 
-- La llave privada se lee **solo** desde `$B2B_HM_PRIVATE_KEY_PATH` en el proceso del servidor. Nunca se devuelve en respuestas ni entra al contexto/prompt del LLM.
-- `$B2B_HM_DOMAIN` declara el dominio emisor propio.
-- Co-firmar es un acto público de reputación: `accept_handshake_request` sin confirmación humana no produce firma alguna.
-- Todo manifiesto/recibo remoto se trata como dato no confiable (untrusted input): la firma prueba integridad y control del dominio, no benignidad semántica.
+No clone needed — any MCP client can launch the server with `npx -y @b2b-handshake/mcp`. `B2B_HM_PRIVATE_KEY_PATH` is **optional**: only `create_handshake_request` / `accept_handshake_request` need it; `verify_b2b_domain` and `check_prospect_fit` work keyless.
 
-## Configuración (ejemplo)
+### Claude Desktop (`claude_desktop_config.json`; macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`)
 
 ```json
 {
   "mcpServers": {
     "b2b-handshake": {
-      "command": "node",
-      "args": ["packages/mcp-server/server.js"],
+      "command": "npx",
+      "args": ["-y", "@b2b-handshake/mcp"],
       "env": {
-        "B2B_HM_DOMAIN": "tuempresa.com",
-        "B2B_HM_PRIVATE_KEY_PATH": "/home/usuario/.config/b2b-hm/keys/tuempresa.com.private.pem"
+        "B2B_HM_DOMAIN": "your-company.com",
+        "B2B_HM_PRIVATE_KEY_PATH": "/absolute/path/to/your-company.com.private.pem"
       }
     }
   }
 }
 ```
 
-## Publicación en directorios
+### Cursor (`~/.cursor/mcp.json` global, or `.cursor/mcp.json` in your project)
 
-Listo para publicar en npm y directorios MCP (Smithery, Glama, `modelcontextprotocol/servers`): paquete liviano sin dependencias, binario `b2b-hm-mcp`, README con configuración y contrato de herramientas arriba.
+```json
+{
+  "mcpServers": {
+    "b2b-handshake": {
+      "command": "npx",
+      "args": ["-y", "@b2b-handshake/mcp"],
+      "env": {
+        "B2B_HM_DOMAIN": "your-company.com",
+        "B2B_HM_PRIVATE_KEY_PATH": "/absolute/path/to/your-company.com.private.pem"
+      }
+    }
+  }
+}
+```
 
-## Licencia
+### OpenCode (`opencode.json` in your project, or `~/.config/opencode/opencode.json`)
 
-MIT — ver `LICENSE` en la raíz del repo del manifiesto.
+```json
+{
+  "$schema": "https://opencode.ai/config.schema.json",
+  "mcp": {
+    "b2b-handshake": {
+      "type": "local",
+      "command": ["npx", "-y", "@b2b-handshake/mcp"],
+      "environment": {
+        "B2B_HM_DOMAIN": "your-company.com",
+        "B2B_HM_PRIVATE_KEY_PATH": "/absolute/path/to/your-company.com.private.pem"
+      },
+      "enabled": true
+    }
+  }
+}
+```
+
+### Windsurf (`~/.codeium/windsurf/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "b2b-handshake": {
+      "command": "npx",
+      "args": ["-y", "@b2b-handshake/mcp"],
+      "env": {
+        "B2B_HM_DOMAIN": "your-company.com",
+        "B2B_HM_PRIVATE_KEY_PATH": "/absolute/path/to/your-company.com.private.pem"
+      }
+    }
+  }
+}
+```
+
+## Security model
+
+- The private key is read **only** from `$B2B_HM_PRIVATE_KEY_PATH` inside the server process. It is never returned in tool responses and never enters the LLM's context/prompt.
+- `$B2B_HM_DOMAIN` declares your own domain.
+- Co-signing is a public reputation act: `accept_handshake_request` without explicit human confirmation produces no signature at all.
+- Every remote manifest/receipt is treated as untrusted input: a signature proves integrity and domain control, not semantic benignity.
+
+## Local development (monorepo)
+
+```bash
+cd internal/b2b-handshake-manifest
+npm run test:mcp        # package tests (stdio smoke + tool behavior)
+npm pack                 # in packages/mcp-server: syncs lib/core.js (prepack) and builds the tarball
+```
+
+## Publishing & MCP directories
+
+- npm: `npm publish --access public` from this directory (the release workflow `.github/workflows/publish-mcp.yml` automates it via manual dispatch with `PUBLISH-MCP` confirmation or a `mcp-v*` tag, using `NPM_TOKEN` secrets).
+- Smithery: reads `smithery.yaml` (included in this package and at the repository root).
+- Glama and `modelcontextprotocol/servers`: list from this README/package metadata (`homepage`, `keywords`, repository).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

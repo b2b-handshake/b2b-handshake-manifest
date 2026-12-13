@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @b2b-handshake/mcp — servidor MCP (stdio, JSON-RPC 2.0) para B2B-HM v0.2.
-// Cero dependencias: reutiliza tools/lib/core.js por ruta relativa al repo.
+// Cero dependencias: usa el core vendorizado en ./lib/core.js (sincronizado por scripts/sync-core.mjs en prepack).
 // SEGURIDAD: la llave privada se lee SOLO desde $B2B_HM_PRIVATE_KEY_PATH en el
 // proceso del servidor; jamás se devuelve en respuestas ni entra al contexto
 // del LLM. accept_handshake_request exige userConfirmed=true (confirmación
@@ -13,7 +13,7 @@ import {
   createHandshakeRequest,
   discoverManifest,
   validateManifest,
-} from '../../tools/lib/core.js';
+} from './lib/core.js';
 
 export const TOOLS = [
   {
@@ -240,15 +240,19 @@ export async function handleRequest(msg, ctx = {}) {
 
 export { callTool };
 
-const isMain = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+/** Bucle stdio (una línea JSON-RPC por mensaje). Lo invoca bin/cli.js. */
+export function startStdioServer(ctx = {}) {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', async (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
     let msg;
     try { msg = JSON.parse(trimmed); } catch { return; }
-    const response = await handleRequest(msg, {});
+    const response = await handleRequest(msg, ctx);
     if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
   });
+  return rl;
 }
+
+const isMain = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
+if (isMain) startStdioServer();

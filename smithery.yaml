@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://smithery.ai/schema.json
+description: >-
+  B2B-HM MCP server: discover and verify signed B2B handshake manifests across
+  adoption Levels 0/1/2, check prospect fit against declared needs, and
+  co-sign handshake receipts. The Ed25519 private key stays local in the
+  server process environment and is never exposed to the LLM; accepting a
+  handshake requires explicit human confirmation (userConfirmed=true).
+configSchema:
+  type: object
+  properties:
+    B2B_HM_PRIVATE_KEY_PATH:
+      type: string
+      description: >-
+        Optional path to your Ed25519 private key PEM. Only needed for the
+        create/accept handshake tools; verify_b2b_domain and
+        check_prospect_fit work without it.
+    B2B_HM_DOMAIN:
+      type: string
+      description: >-
+        Your domain. Only needed to create or accept handshake requests.
+  required: []
+commandFunction: |
+  (config) => ({
+    command: "npx",
+    args: ["-y", "@b2b-handshake/mcp"],
+    env: {
+      ...(config.B2B_HM_PRIVATE_KEY_PATH ? { B2B_HM_PRIVATE_KEY_PATH: config.B2B_HM_PRIVATE_KEY_PATH } : {}),
+      ...(config.B2B_HM_DOMAIN ? { B2B_HM_DOMAIN: config.B2B_HM_DOMAIN } : {})
+    }
+  })
