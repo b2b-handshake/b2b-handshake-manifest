@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:b2b-hm:schema:request-0.2",
+  "title": "B2B-HM HandshakeRequest (B2B-HM-REQUEST/0.2)",
+  "description": "Paso 1 del flujo de 2 pasos: solicitud de handshake firmada solo por el iniciador (initiator_sig). counterparty_sig va null hasta la aceptación. La firma cubre el payload JCS sin signatures, con protocol normalizado a B2B-HM-RECEIPT/0.2 y counterparty.key_fingerprint en null (SPEC §12.2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "receipt_id", "issued_at", "initiator", "counterparty", "category", "summary", "public_disclosure", "prev_receipt_hash", "signatures"],
+  "properties": {
+    "protocol": { "const": "B2B-HM-REQUEST/0.2" },
+    "receipt_id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{8,128}$" },
+    "issued_at": { "type": "string", "format": "date-time" },
+    "initiator": { "$ref": "#/$defs/party" },
+    "counterparty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "key_fingerprint"],
+      "properties": {
+        "domain": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" },
+        "key_fingerprint": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] }
+      }
+    },
+    "category": { "type": "string", "enum": ["proposal-answered", "technical-diagnosis", "service-delivery", "partnership"] },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+    "public_disclosure": { "type": "boolean" },
+    "prev_receipt_hash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] },
+    "signatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["initiator_sig", "counterparty_sig"],
+      "properties": {
+        "initiator_sig": { "$ref": "#/$defs/ed25519SignatureBare" },
+        "counterparty_sig": { "type": "null" }
+      }
+    }
+  },
+  "$defs": {
+    "party": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "key_fingerprint"],
+      "properties": {
+        "domain": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" },
+        "key_fingerprint": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "ed25519SignatureBare": { "type": "string", "pattern": "^[A-Za-z0-9_-]{80,100}$" }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@b2b-handshake/mcp",
+  "version": "0.2.0",
+  "description": "Servidor MCP (stdio) para B2B-HM v0.2: descubrimiento y verificación de dominios (Niveles 0/1/2), fit de prospección y recibos co-firmados con confirmación humana. Cero dependencias; reutiliza el core del paquete b2b-handshake-manifest.",
+  "license": "MIT",
+  "type": "module",
+  "private": false,
+  "engines": { "node": ">=20" },
+  "bin": { "b2b-hm-mcp": "./server.js" },
+  "main": "./server.js",
+  "files": ["server.js", "README.md"],
+  "keywords": ["mcp", "b2b", "handshake", "manifest", "ed25519", "well-known", "agent-interop"]
+}

@@ -1,0 +1,36 @@
+{
+  "$comment": "Vectores B2B-HM v0.2 (T-216): fijan canonicalización JCS del payload firmado y firmas Ed25519 de recibos. Llaves efímeras de test, solo verificación.",
+  "vectors": [
+    {
+      "name": "receipt-roundtrip",
+      "description": "Recibo co-firmado completo con llaves efímeras de test (solo verificación; no usar en producción).",
+      "receipt": {
+        "protocol": "B2B-HM-RECEIPT/0.2",
+        "receipt_id": "11111111-2222-4333-8444-555555555555",
+        "issued_at": "2026-12-12T12:00:00Z",
+        "initiator": {
+          "domain": "example-a.com",
+          "key_fingerprint": "sha256:17f141c903036b85c01641e34812c6df9db10e91ff90a95e35e1c7a17155aa46"
+        },
+        "counterparty": {
+          "domain": "example-b.com",
+          "key_fingerprint": "sha256:c2d7b9c51f418fa889c64724792b17506d1163a767e244eab58b81b9c25954c4"
+        },
+        "category": "partnership",
+        "summary": "Vector de prueba v0.2: alianza verificada.",
+        "public_disclosure": true,
+        "prev_receipt_hash": null,
+        "signatures": {
+          "initiator_sig": "WVqJHRiUtjeNaf6IY8b_w9Ct0RAWjcdj8Es-fRTEMijAStIdZN8I9oDDGaT6ekNdFgQZLWsPNr9Z1_sypCv4Bg",
+          "counterparty_sig": "yNzM8LNOhQHA0tt1YMjCluRy0zFVDmMQP1jMLhdS2bF4O5_sVf_U7Amc2f1ISWaaL4FGY3U8T_TsAVT_1Ba2BA"
+        }
+      },
+      "signing_payload_canonical": "{\"category\":\"partnership\",\"counterparty\":{\"domain\":\"example-b.com\",\"key_fingerprint\":null},\"initiator\":{\"domain\":\"example-a.com\",\"key_fingerprint\":\"sha256:17f141c903036b85c01641e34812c6df9db10e91ff90a95e35e1c7a17155aa46\"},\"issued_at\":\"2026-12-12T12:00:00Z\",\"prev_receipt_hash\":null,\"protocol\":\"B2B-HM-RECEIPT/0.2\",\"public_disclosure\":true,\"receipt_id\":\"11111111-2222-4333-8444-555555555555\",\"summary\":\"Vector de prueba v0.2: alianza verificada.\"}",
+      "signing_input_prefix": "b2b-hm-receipt-v0.2:",
+      "receipt_hash": "sha256:cf27e7c6ded4ca7b3ce436038b31e07e37d7a9f3b18ef31ff4c1892ec9dff35c",
+      "initiator_public_key_b64url": "MCowBQYDK2VwAyEAozIk39PnkchfnvpNJNowPsog-RgHZ3HLRUYD51THQN8",
+      "counterparty_public_key_b64url": "MCowBQYDK2VwAyEA8JSBIYJUIGqPYJfJGxyt1lABwiS2ewUTnUas66aAQe4",
+      "expected_valid": true
+    }
+  ]
+}

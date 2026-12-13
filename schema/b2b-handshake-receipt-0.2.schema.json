@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:b2b-hm:schema:receipt-0.2",
+  "title": "B2B-HM HandshakeReceipt (B2B-HM-RECEIPT/0.2)",
+  "description": "Recibo co-firmado: resultado del Paso 2, con initiator_sig y counterparty_sig Ed25519 sobre el payload JCS sin signatures (protocol normalizado, counterparty.key_fingerprint en null en el payload firmado; la huella declarada debe coincidir con la llave DNS vigente). Publicación voluntaria en /.well-known/b2b-handshakes.json cuando public_disclosure=true.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "receipt_id", "issued_at", "initiator", "counterparty", "category", "summary", "public_disclosure", "prev_receipt_hash", "signatures"],
+  "properties": {
+    "protocol": { "const": "B2B-HM-RECEIPT/0.2" },
+    "receipt_id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{8,128}$" },
+    "issued_at": { "type": "string", "format": "date-time" },
+    "initiator": { "$ref": "#/$defs/party" },
+    "counterparty": { "$ref": "#/$defs/party" },
+    "category": { "type": "string", "enum": ["proposal-answered", "technical-diagnosis", "service-delivery", "partnership"] },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+    "public_disclosure": { "type": "boolean" },
+    "prev_receipt_hash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] },
+    "signatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["initiator_sig", "counterparty_sig"],
+      "properties": {
+        "initiator_sig": { "$ref": "#/$defs/ed25519SignatureBare" },
+        "counterparty_sig": { "$ref": "#/$defs/ed25519SignatureBare" }
+      }
+    }
+  },
+  "$defs": {
+    "party": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "key_fingerprint"],
+      "properties": {
+        "domain": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" },
+        "key_fingerprint": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "ed25519SignatureBare": { "type": "string", "pattern": "^[A-Za-z0-9_-]{80,100}$" }
+  }
+}

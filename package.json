@@ -1,7 +1,7 @@
 {
   "name": "b2b-handshake-manifest",
-  "version": "0.1.2",
-  "description": "B2B Handshake Manifest (B2B-HM/0.1): manifiesto público firmado entre empresas para que humanos y agentes de IA se contacten con reglas claras. Cero dependencias.",
+  "version": "0.2.0",
+  "description": "B2B Handshake Manifest (B2B-HM/0.2): manifiesto público firmado entre empresas, escalera de adopción Niveles 0/1/2, recibos co-firmados descentralizados y servidor MCP @b2b-handshake/mcp. Cero dependencias.",
   "license": "MIT",
   "type": "module",
   "private": false,
@@ -11,7 +11,10 @@
   "bin": {
     "b2b-hm-keygen": "./tools/keygen.js",
     "b2b-hm-sign": "./tools/sign.js",
-    "b2b-hm-validate": "./tools/validate.js"
+    "b2b-hm-validate": "./tools/validate.js",
+    "b2b-hm-receipt-create": "./tools/receipt-create.js",
+    "b2b-hm-receipt-accept": "./tools/receipt-accept.js",
+    "b2b-hm-receipt-verify": "./tools/receipt-verify.js"
   },
   "scripts": {
     "test": "node --test",
@@ -19,11 +22,19 @@
     "sign": "node tools/sign.js",
     "validate": "node tools/validate.js",
     "test:audit": "node --test audit/*.test.js audit/*.test.mjs",
-    "audit:evidence": "node audit/run-evidence.mjs"
+    "audit:evidence": "node audit/run-evidence.mjs",
+    "test:mcp": "node --test packages/mcp-server/test/*.test.js",
+    "mcp": "node packages/mcp-server/server.js",
+    "receipt:create": "node tools/receipt-create.js",
+    "receipt:accept": "node tools/receipt-accept.js",
+    "receipt:verify": "node tools/receipt-verify.js"
   },
   "exports": {
     ".": "./tools/lib/core.js",
-    "./schema": "./schema/b2b-handshake.schema.json"
+    "./schema": "./schema/b2b-handshake.schema.json",
+    "./schema-0.2": "./schema/b2b-handshake-0.2.schema.json",
+    "./schema/request-0.2": "./schema/b2b-handshake-request-0.2.schema.json",
+    "./schema/receipt-0.2": "./schema/b2b-handshake-receipt-0.2.schema.json"
   },
   "keywords": [
     "b2b",

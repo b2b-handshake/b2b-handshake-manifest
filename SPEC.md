@@ -224,3 +224,36 @@ Las skills del repo definen el comportamiento esperado de agentes de IA frente a
 Una entrada `{domain, manifest_hash, signature}` declara que el emisor *conoce y respalda* un manifiesto ajeno identificado por su hash. Es un gesto de lista blanca, no un requisito: no altera la validez del manifiesto huésped.
 
 En **v0.1**, `peer_attestations` es un campo **reservado y vacío** (`[]`): su especificación criptográfica estricta (qué firma exactamente el atestante, contra qué llave y con qué vigencia) se definirá en **v0.2**. Hasta entonces, ningún verificador debe interpretar atestaciones; el schema conserva la forma de las entradas solo para compatibilidad futura.
+
+## 12. v0.2 — Escalera de adopción, recibos co-firmados y descubrimiento IA
+
+v0.2 es retrocompatible: los manifiestos `B2B-HM/0.1` vigentes siguen siendo válidos (el schema `b2b-handshake-0.2.schema.json` acepta ambos `protocol`). Suma tres mecanismos:
+
+### 12.1 Escalera de adopción Niveles 0/1/2 (`discoverManifest`)
+
+Resolución en cascada, siempre HTTPS con bloqueo anti-SSRF (sin IPs privadas/loopback/link-local, sin credenciales embebidas, re-verificación del host tras redirects):
+
+1. **Nivel 1 — Identidad verificada estándar:** `https://<dominio>/.well-known/b2b-handshake.json` firmado (Ed25519) con llave pública en DNS TXT `_b2b-hm.<dominio>`. Habilita badge *Verified* y recibos. La delegación DNS vía `CNAME` (`_b2b-hm.<dominio> CNAME …`) no cambia nada: lo que importa es qué TXT resuelve el nombre.
+2. **Nivel 2 — Híbrido DNS-delegated storage:** el TXT `_b2b-hm.<dominio>` incluye `manifest_url=https://…` (p. ej. GitHub Pages, Gist raw, Cloudflare R2) junto a `k=ed25519; p=<pubkey>`. El verificador descarga el JSON desde esa URL y exige que la firma verifique contra la llave DNS **y** que `identity.domain` coincida con el dominio consultado. Misma validez criptográfica que Nivel 1. Estado: *Verified (DNS-Delegated Storage)*.
+3. **Nivel 0 — Solo descubrimiento (cero DNS, cero llaves):** dos mecanismos en el mismo dominio: `<link rel="b2b-handshake" type="application/json" href="https://<dominio>/b2b-handshake.json">` en el `<head>`, o el bloque embebido `<script type="application/b2b-handshake+json" id="b2b-handshake-manifest">{…}</script>` en la home. Se valida la forma, no la firma (`signature` puede ser `null`; en el manifiesto, `trust.verification_level: "level-0"`). Estado: *discoverable / Domain-Hosted (Unverified Key)*: habilita leer capabilities/needs y `check_prospect_fit`, pero **no** emitir ni co-firmar recibos.
+
+Señalización web complementaria (mecanismos oficiales de descubrimiento): `<link rel="b2b-handshake">`, `/llms.txt` con sección de identidad B2B enlazando el manifiesto, y comentario `# B2B-Handshake: /.well-known/b2b-handshake.json` en `robots.txt`.
+
+### 12.2 Recibos co-firmados: flujo de 2 pasos
+
+- **Solicitud (`HandshakeRequest`, `B2B-HM-REQUEST/0.2`):** borrador firmado solo por el iniciador. Campos: `protocol`, `receipt_id` (UUID v4 recomendado), `issued_at` (ISO-8601 UTC, tolerancia de futuro 5 min), `initiator`/`counterparty` `{domain, key_fingerprint}`, `category` (`proposal-answered` | `technical-diagnosis` | `service-delivery` | `partnership`), `summary` público acordado (máx. 240 caracteres), `public_disclosure` (boolean), `prev_receipt_hash` (`sha256:<hex>` del recibo anterior del emisor, o `null`) y `signatures` con `initiator_sig` presente y `counterparty_sig` en `null`.
+- **Recibo (`HandshakeReceipt`, `B2B-HM-RECEIPT/0.2`):** al aceptar, `protocol` pasa al definitivo, se completa `counterparty.key_fingerprint` y se agrega `counterparty_sig`. Esquemas: `schema/b2b-handshake-request-0.2.schema.json` y `schema/b2b-handshake-receipt-0.2.schema.json` (todos con `additionalProperties: false`).
+- **Firma:** Ed25519 base64url sobre `b2b-hm-receipt-v0.2:` + canonización JCS (RFC 8785) del payload **sin** el campo `signatures`, con `protocol` normalizado a `B2B-HM-RECEIPT/0.2` y `counterparty.key_fingerprint` en `null`. Así, la firma del iniciador sigue siendo verificable tras la aceptación. El verificador además exige que la huella declarada de cada parte coincida con la llave DNS que efectivamente verificó su firma.
+- **Verificación (`verifyReceipt`):** estructura → DNS TXT `_b2b-hm.<dominio>` de **ambas** partes (soporta rotación multi-TXT) → verificación criptográfica de ambas firmas → integridad de cadena `prev_receipt_hash` contra `/.well-known/b2b-handshakes.json` cuando se entrega la lista.
+- **Hash de cadena:** `computeReceiptHash` = `sha256:<hex>` del JCS del recibo sin `signatures` y con `protocol` normalizado (incluye la huella real de la contraparte).
+- **Publicación voluntaria:** `/.well-known/b2b-handshakes.json` (array ordenado) en el dominio emisor, referenciado desde el bloque opcional `reputation` del manifiesto (`handshakes_url`, `declared_count`, `latest_receipt_hash`). Con `public_disclosure: false` el recibo es respaldo interno privado y no se publica.
+
+**Gobernanza — rechazo neutral:** aceptar o publicar es voluntario. Negarse o no responder no genera marca negativa, penalización ni recibo: la solicitud simplemente no se co-firma y se respeta `rejection_cooldown_days` (30d por defecto) antes de reintentar. El sistema es de reputación positiva voluntaria, no un buró de desconfianza.
+
+**Métricas anti-Sybil (`auditHandshakes`):** `verified_count`, `unique_counterparties` (dominios distintos entre recibos verificados públicos) e `invalid_count`, siempre re-verificando contra DNS. Nunca se confía en `declared_count`.
+
+Herramientas: `tools/receipt-create.js`, `tools/receipt-accept.js` (exige `--confirm-human`), `tools/receipt-verify.js`; transporte compacto `#accept=<base64url>` para el flujo web sin IA.
+
+### 12.3 Servidor MCP `@b2b-handshake/mcp` y skills
+
+`packages/mcp-server` (stdio, cero dependencias) reutiliza este core: `verify_b2b_domain`, `check_prospect_fit`, `create_handshake_request` y `accept_handshake_request`. La llave privada vive solo en `$B2B_HM_PRIVATE_KEY_PATH` del proceso servidor — nunca en el contexto del LLM — y aceptar exige confirmación humana explícita (`userConfirmed=true` vía la UI del host; sin ella, vista previa y ninguna firma). Skills que gobiernan su uso: `skills/b2b-prospector-agent/SKILL.md` (descubrir antes de contactar) y `skills/b2b-handshake-manager/SKILL.md` (gestión de recibos en dos pasos).

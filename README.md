@@ -95,6 +95,12 @@ b2b-handshake-manifest/
 
 `examples/baitolab.json` es el primer manifiesto real: el de [Baitolab](https://baitolab.cl), implementación de referencia del protocolo. Hoy vive como borrador `status: "draft"` (sin firma ni hash, relojes inactivos): se valida con `validate --draft`, se revisa con `sign --dry-run` y solo se sella con `sign --approve` tras la revisión final del emisor. Recién entonces su versión firmada se genera en `dist/.well-known/` (manifiesto vigente, `b2b-changelog.json` e historial por hash) para publicarla en el dominio, junto con la carga del TXT DNS `_b2b-hm`.
 
+## v0.2 — escalera de adopción y recibos co-firmados
+
+- **Niveles 0/1/2:** Nivel 0 solo descubrimiento (`<link rel="b2b-handshake">` o `<script type="application/b2b-handshake+json">`, sin DNS ni llaves), Nivel 1 estándar (`/.well-known/` + DNS TXT + Ed25519) y Nivel 2 híbrido (`manifest_url` en el TXT DNS para alojar el JSON fuera del CMS). Detalle en `SPEC.md` §12.1.
+- **Recibos co-firmados:** flujo de 2 pasos `HandshakeRequest` → `HandshakeReceipt` (`tools/receipt-create.js`, `receipt-accept.js`, `receipt-verify.js`), publicación voluntaria en `/.well-known/b2b-handshakes.json` y rechazo neutral sin penalización. Ver `SPEC.md` §12.2.
+- **MCP:** servidor `@b2b-handshake/mcp` en `packages/mcp-server` (llave privada aislada fuera del LLM, confirmación humana obligatoria al aceptar) y skills `b2b-prospector-agent` / `b2b-handshake-manager`.
+
 ## Licencia
 
 MIT — ver [`LICENSE`](LICENSE). Úsalo, impleméntalo y publícalo libremente; si adoptas el protocolo, una atestación de par en tu manifiesto (`trust.peer_attestations`) es bienvenida, nunca obligatoria.

@@ -4,11 +4,21 @@ import {
   createHash,
   createPrivateKey,
   createPublicKey,
+  randomUUID,
   sign as cryptoSign,
   verify as cryptoVerify,
 } from 'node:crypto';
 
 export const PROTOCOL = 'B2B-HM/0.1';
+export const PROTOCOL_V02 = 'B2B-HM/0.2';
+export const REQUEST_PROTOCOL = 'B2B-HM-REQUEST/0.2';
+export const RECEIPT_PROTOCOL = 'B2B-HM-RECEIPT/0.2';
+export const SUPPORTED_MANIFEST_PROTOCOLS = ['B2B-HM/0.1', 'B2B-HM/0.2'];
+export const SIGN_RECEIPT_PREFIX = 'b2b-hm-receipt-v0.2:';
+export const RECEIPT_CATEGORIES = ['proposal-answered', 'technical-diagnosis', 'service-delivery', 'partnership'];
+export const MAX_RECEIPT_BYTES = 8192;
+export const MAX_SUMMARY_RECEIPT_CHARS = 240;
+export const MAX_HTML_BYTES = 262144;
 export const DNS_TXT_VERSION = 'b2b-hm0.1';
 export const MAX_CAPABILITIES = 5;
 export const MAX_NEEDS = 6;
@@ -118,6 +128,15 @@ export function canonicalStringify(value) {
 /** kid (v0.1.2 S3): primeros 16 hex del SHA-256 de los bytes de la llave pública (SPKI DER en base64url). */
 export function kidFromPublicKeyB64Url(b64url) {
   return createHash('sha256').update(Buffer.from(b64url, 'base64url')).digest('hex').slice(0, 16);
+}
+
+/** Huella completa de una llave pública: `sha256:<hex>` del SPKI DER (el kid es su prefijo de 16 hex). */
+export function keyFingerprintFromPublicKeyB64Url(b64url) {
+  return `sha256:${createHash('sha256').update(Buffer.from(b64url, 'base64url')).digest('hex')}`;
+}
+
+export function keyFingerprintFromPrivatePem(privateKeyPem) {
+  return keyFingerprintFromPublicKeyB64Url(publicKeyB64UrlFromPrivatePem(privateKeyPem));
 }
 
 export function kidFromPublicKeyString(publicKey) {
@@ -340,8 +359,10 @@ export function applySignature(manifest, { privateKeyPem, previousHash } = {}) {
   return next;
 }
 
-export function buildDnsTxtValue(publicKeyB64Url, kid = kidFromPublicKeyB64Url(publicKeyB64Url)) {
-  return `v=${DNS_TXT_VERSION}; k=ed25519; kid=${kid}; p=${publicKeyB64Url}`;
+export function buildDnsTxtValue(publicKeyB64Url, kid = kidFromPublicKeyB64Url(publicKeyB64Url), manifestUrl = null) {
+  const base = `v=${DNS_TXT_VERSION}; k=ed25519; kid=${kid}; p=${publicKeyB64Url}`;
+  // Nivel 2 (v0.2): manifest alojado externamente, anclado por DNS vía manifest_url.
+  return manifestUrl ? `${base}; manifest_url=${manifestUrl}` : base;
 }
 
 /** Busca placeholders de borrador sin confirmar en cualquier string del manifiesto. */
@@ -555,7 +576,7 @@ export function validateManifest(manifest, options = {}) {
       err('STRING_TOO_LONG', `${path} supera el máximo de ${max} caracteres (recibidos: ${value.length})`);
     }
   };
-  checkUnknownFields(manifest, ['protocol', 'status', 'version', 'published_at', 'expires_at', 'identity', 'capabilities', 'needs', 'standards', 'contact_channel', 'contact_policy', 'governance', 'trust'], '$');
+  checkUnknownFields(manifest, ['protocol', 'status', 'version', 'published_at', 'expires_at', 'identity', 'capabilities', 'needs', 'standards', 'contact_channel', 'contact_policy', 'governance', 'trust', 'reputation'], '$');
   try {
     const bytes = Buffer.byteLength(JSON.stringify(manifest), 'utf8');
     if (bytes > MAX_MANIFEST_BYTES) {
@@ -600,9 +621,39 @@ export function validateManifest(manifest, options = {}) {
     }
   }
 
-  if (manifest.protocol !== PROTOCOL) err('UNSUPPORTED_PROTOCOL', `protocol debe ser "${PROTOCOL}", recibido: ${JSON.stringify(manifest.protocol)}`);
+  // v0.2 retrocompatible: los manifiestos B2B-HM/0.1 existentes siguen siendo
+  // válidos; B2B-HM/0.2 suma el bloque opcional `reputation` (SPEC §12).
+  if (!SUPPORTED_MANIFEST_PROTOCOLS.includes(manifest.protocol)) err('UNSUPPORTED_PROTOCOL', `protocol debe ser "${PROTOCOL}" o "${PROTOCOL_V02}", recibido: ${JSON.stringify(manifest.protocol)}`);
   if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
     err('VERSION_INVALID', `version debe ser semver X.Y.Z, recibido: ${JSON.stringify(manifest.version)}`);
+  }
+
+  // v0.2: bloque opcional `reputation` (SPEC §12). Declara dónde vive la lista
+  // pública de recibos co-firmados; declared_count es auto-reportado y NUNCA se
+  // confía para métricas (eso lo audita `auditHandshakes` contra DNS).
+  if (manifest.reputation !== undefined) {
+    const rep = isPlainObject(manifest.reputation) ? manifest.reputation : null;
+    if (!rep) {
+      err('REPUTATION_INVALID', 'reputation debe ser un objeto { handshakes_url, declared_count, latest_receipt_hash }');
+    } else {
+      checkUnknownFields(rep, ['handshakes_url', 'declared_count', 'latest_receipt_hash'], 'reputation');
+      let repUrl = null;
+      try { repUrl = typeof rep.handshakes_url === 'string' && !/\s/.test(rep.handshakes_url) ? new URL(rep.handshakes_url) : null; } catch { repUrl = null; }
+      if (!repUrl || repUrl.protocol !== 'https:') {
+        err('REPUTATION_URL', 'reputation.handshakes_url debe ser una URL https:// válida');
+      } else if (repUrl.username !== '' || repUrl.password !== '') {
+        err('URL_CREDENTIALS', 'reputation.handshakes_url no debe contener credenciales embebidas');
+      } else if (typeof manifest.identity?.domain === 'string' && normalizeHost(repUrl.hostname) !== normalizeHost(manifest.identity.domain)) {
+        err('REPUTATION_URL_HOST', `reputation.handshakes_url debe estar en el propio dominio (identity.domain="${manifest.identity.domain}")`);
+      }
+      checkStringLength(rep.handshakes_url, 'reputation.handshakes_url', MAX_URL_CHARS);
+      if (!Number.isInteger(rep.declared_count) || rep.declared_count < 0) {
+        err('REPUTATION_COUNT', 'reputation.declared_count debe ser un entero >= 0');
+      }
+      if (!(rep.latest_receipt_hash === null || (typeof rep.latest_receipt_hash === 'string' && SHA256_RE.test(rep.latest_receipt_hash)))) {
+        err('REPUTATION_HASH', 'reputation.latest_receipt_hash debe ser null o sha256:<64 hex>');
+      }
+    }
   }
 
   const identity = isPlainObject(manifest.identity) ? manifest.identity : {};
@@ -853,12 +904,22 @@ export function validateManifest(manifest, options = {}) {
   }
 
   const trust = isPlainObject(manifest.trust) ? manifest.trust : {};
-  checkUnknownFields(trust, ['dns_verification_host', 'key_id', 'public_key', 'manifest_hash', 'previous_hash', 'signature', 'peer_attestations'], 'trust');
+  checkUnknownFields(trust, ['dns_verification_host', 'key_id', 'public_key', 'manifest_hash', 'previous_hash', 'signature', 'peer_attestations', 'verification_level'], 'trust');
+  // v0.2 (escalera de adopción): verification_level "level-0" declara un manifiesto
+  // de solo descubrimiento (sin llave ni firma): se omite la verificación
+  // criptográfica de trust, igual que en draft. Level 1/2 exigen firma completa.
+  const level0 = trust.verification_level === 'level-0';
+  if (trust.verification_level !== undefined && !['level-0', 'level-1', 'level-2'].includes(trust.verification_level)) {
+    err('VERIFICATION_LEVEL_INVALID', `trust.verification_level debe ser "level-0", "level-1" o "level-2", recibido: ${JSON.stringify(trust.verification_level)}`);
+  }
+  if (level0 && !draft && trust.public_key !== null && trust.public_key !== undefined) {
+    warnings.push({ code: 'LEVEL0_KEY_IGNORED', message: 'verification_level "level-0": la trust pública no se verifica (sin anclaje DNS); no confíes en la firma declarada sin subir a Nivel 1/2' });
+  }
   // En draft, trust.manifest_hash / trust.signature / trust.public_key pueden ser null
   // (sin firma ni hash sellado todavía, SPEC §2.1): se omite toda la verificación
   // criptográfica y de formatos de trust. En published se exige todo, como siempre.
   let pubB64 = null;
-  if (!draft) {
+  if (!draft && !level0) {
     if (domainOk && trust.dns_verification_host !== `_b2b-hm.${identity.domain}`) {
       err('DNS_HOST_MISMATCH', `trust.dns_verification_host debe ser "_b2b-hm.${identity.domain}"`);
     }
@@ -981,7 +1042,7 @@ export function validateManifest(manifest, options = {}) {
     }
   }
 
-  const dnsRecords = !draft
+  const dnsRecords = !draft && !level0
     ? (Array.isArray(options.dnsTxts) && options.dnsTxts.length > 0
       ? options.dnsTxts.filter((r) => typeof r === 'string' && r.length > 0)
       : (typeof options.dnsTxt === 'string' && options.dnsTxt.length > 0 ? [options.dnsTxt] : []))
@@ -1015,4 +1076,457 @@ export function validateManifest(manifest, options = {}) {
   }
 
   return { valid: errors.length === 0, errors, warnings };
+}
+
+// =====================================================================
+// B2B-HM v0.2 (T-216): escalera de adopción Niveles 0/1/2, recibos
+// co-firmados (flujo de 2 pasos) y métricas anti-Sybil.
+// Definiciones normativas en SPEC.md §12.
+// =====================================================================
+
+function isPrivateOrReservedHost(host) {
+  const h = normalizeHost(host);
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (h.includes(':')) {
+    const v6 = h.replace(/^\[|\]$/g, '');
+    if (v6 === '::1' || v6 === '::') return true;
+    if (/^(fe[89ab]|fc|fd)/.test(v6)) return true;
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Guard anti-SSRF para cualquier URL que el protocolo vaya a descargar
+ * (manifiesto well-known, manifest_url de Nivel 2, <link> de Nivel 0):
+ * solo HTTPS, sin credenciales, sin hosts privados/reservados y, salvo
+ * Nivel 2, en el mismo dominio declarado.
+ */
+export function assertSafeHttpsUrl(urlString, { expectedHost = null, allowExternalHost = false } = {}) {
+  let url;
+  try { url = new URL(urlString); } catch { throw new Error(`SSRF_BLOCKED: URL inválida: ${urlString}`); }
+  if (url.protocol !== 'https:') throw new Error(`SSRF_BLOCKED: solo se permite https:// (recibido: ${url.protocol}//)`);
+  if (url.username !== '' || url.password !== '') throw new Error('SSRF_BLOCKED: la URL no debe contener credenciales embebidas');
+  if (isPrivateOrReservedHost(url.hostname)) throw new Error(`SSRF_BLOCKED: host privado/reservado bloqueado: ${url.hostname}`);
+  if (expectedHost && !allowExternalHost && normalizeHost(url.hostname) !== normalizeHost(expectedHost)) {
+    throw new Error(`ORIGIN_MISMATCH: se esperaba el host ${expectedHost} y llegó ${url.hostname}`);
+  }
+  return url;
+}
+
+async function defaultDnsResolver(host) {
+  const { resolveTxt } = await import('node:dns/promises');
+  const records = await resolveTxt(host);
+  return records.map((chunks) => (Array.isArray(chunks) ? chunks.join('') : String(chunks)));
+}
+
+async function resolveDnsTxts(host, options = {}) {
+  const resolver = typeof options.dnsResolver === 'function' ? options.dnsResolver : defaultDnsResolver;
+  try {
+    const out = await resolver(host);
+    if (!Array.isArray(out)) return [];
+    return out.map((r) => (Array.isArray(r) ? r.join('') : String(r))).filter((r) => r.length > 0);
+  } catch {
+    return null;
+  }
+}
+
+function txtPublicKeyCandidates(txts) {
+  if (!Array.isArray(txts)) return [];
+  const out = [];
+  for (const txt of txts) {
+    const f = parseDnsTxtValue(txt);
+    if (f && f.p && (f.k === undefined || f.k === 'ed25519') && String(f.v ?? '').startsWith('b2b-hm')) out.push(f.p);
+  }
+  return out;
+}
+
+/** Extrae el primer bloque embebido Nivel 0 de un HTML (SPEC §12.1). Devuelve el JSON parseado o null. */
+export function extractEmbeddedManifest(html) {
+  if (typeof html !== 'string') return null;
+  const m = /<script[^>]*\btype\s*=\s*["']application\/b2b-handshake\+json["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (!m) return null;
+  return JSON.parse(m[1].trim());
+}
+
+/** Extrae el href de `<link rel="b2b-handshake">` resolviéndolo contra la URL base. Devuelve URL o null. */
+export function extractManifestLink(html, baseUrl) {
+  if (typeof html !== 'string') return null;
+  const tagRe = /<link\b[^>]*>/gi;
+  let tag;
+  while ((tag = tagRe.exec(html)) !== null) {
+    const rel = /\brel\s*=\s*["']([^"']+)["']/i.exec(tag[0])?.[1] ?? '';
+    if (!rel.toLowerCase().split(/\s+/).includes('b2b-handshake')) continue;
+    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag[0])?.[1];
+    if (!href) continue;
+    return new URL(href, baseUrl);
+  }
+  return null;
+}
+
+/**
+ * Descubrimiento en cascada (SPEC §12.1): Nivel 1 (/.well-known/) →
+ * Nivel 2 (manifest_url en TXT DNS) → Nivel 0 (<link> o <script> embebido).
+ * opciones inyectables para tests: { fetchImpl, dnsResolver, timeoutMs }.
+ * Devuelve { domain, level, method, manifest, manifestUrl, dnsTxts }.
+ */
+export async function discoverManifest(domainInput, options = {}) {
+  const domain = normalizeHost(domainInput);
+  if (!domain || !HOSTNAME_RE.test(domain)) throw new Error(`dominio inválido: ${JSON.stringify(domainInput)}`);
+  const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new Error('discoverManifest requiere fetch (options.fetchImpl)');
+  const timeoutMs = options.timeoutMs ?? 9000;
+
+  async function fetchText(urlString, { maxBytes, expectedHost = null, allowExternalHost = false }) {
+    const url = assertSafeHttpsUrl(urlString, { expectedHost, allowExternalHost });
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let resp;
+    try {
+      resp = await fetchImpl(url.href, {
+        redirect: 'follow',
+        headers: { accept: 'application/json, text/html;q=0.9' },
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (!resp || resp.ok === false) throw new Error(`HTTP ${resp?.status ?? 'sin respuesta'} al descargar ${url.href}`);
+    const finalUrl = typeof resp.url === 'string' && resp.url ? resp.url : url.href;
+    assertSafeHttpsUrl(finalUrl, { expectedHost, allowExternalHost });
+    let text;
+    if (typeof resp.arrayBuffer === 'function') {
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length > maxBytes) throw new Error(`respuesta demasiado grande (${buf.length} > ${maxBytes} bytes): ${url.href}`);
+      text = buf.toString('utf8');
+    } else if (typeof resp.text === 'function') {
+      text = await resp.text();
+      if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error(`respuesta demasiado grande (> ${maxBytes} bytes): ${url.href}`);
+    } else {
+      throw new Error(`respuesta sin cuerpo legible: ${url.href}`);
+    }
+    return { text, finalUrl };
+  }
+
+  async function fetchJson(urlString, opts) {
+    const { text, finalUrl } = await fetchText(urlString, opts);
+    try { return { manifest: JSON.parse(text), finalUrl }; }
+    catch { throw new Error(`JSON inválido en ${finalUrl}`); }
+  }
+
+  // Nivel 1 — estándar .well-known/
+  const wellKnownUrl = `https://${domain}/.well-known/b2b-handshake.json`;
+  try {
+    const { manifest, finalUrl } = await fetchJson(wellKnownUrl, { maxBytes: MAX_MANIFEST_BYTES, expectedHost: domain });
+    if (isPlainObject(manifest)) {
+      return { domain, level: 1, method: 'well-known', manifest, manifestUrl: finalUrl, dnsTxts: (await resolveDnsTxts(`_b2b-hm.${domain}`, options)) ?? [] };
+    }
+  } catch { /* se sigue la cascada */ }
+
+  // Nivel 2 — manifest_url anclado en DNS TXT (almacenamiento delegado)
+  const dnsTxts = (await resolveDnsTxts(`_b2b-hm.${domain}`, options)) ?? [];
+  const delegated = dnsTxts.map((t) => parseDnsTxtValue(t)).find((f) => f && f.manifest_url && f.p);
+  if (delegated) {
+    const { manifest, finalUrl } = await fetchJson(delegated.manifest_url, { maxBytes: MAX_MANIFEST_BYTES, expectedHost: domain, allowExternalHost: true });
+    return { domain, level: 2, method: 'dns-manifest-url', manifest, manifestUrl: finalUrl, dnsTxts };
+  }
+
+  // Nivel 0 — descubrimiento sin DNS ni llaves: <script> embebido o <link> al mismo host
+  const homeUrl = `https://${domain}/`;
+  const { text: html } = await fetchText(homeUrl, { maxBytes: MAX_HTML_BYTES, expectedHost: domain });
+  try {
+    const embedded = extractEmbeddedManifest(html);
+    if (isPlainObject(embedded)) return { domain, level: 0, method: 'embedded-script', manifest: embedded, manifestUrl: homeUrl, dnsTxts };
+  } catch { /* JSON embebido inválido: se intenta <link> antes de rendirse */ }
+  const link = extractManifestLink(html, homeUrl);
+  if (link) {
+    const { manifest, finalUrl } = await fetchJson(link.href, { maxBytes: MAX_MANIFEST_BYTES, expectedHost: domain });
+    return { domain, level: 0, method: 'link', manifest, manifestUrl: finalUrl, dnsTxts };
+  }
+  throw new Error(`discoverManifest: no se encontró manifiesto en ${domain} (Nivel 1 /.well-known/, Nivel 2 manifest_url ni Nivel 0 <link>/<script>)`);
+}
+
+// ---------- Recibos co-firmados (SPEC §12.2) ----------
+
+/**
+ * Payload canónico que firman AMBAS partes: JCS del recibo sin `signatures`,
+ * con protocol normalizado a B2B-HM-RECEIPT/0.2 y counterparty.key_fingerprint
+ * en null (la huella se completa al aceptar; el verificador comprueba que
+ * coincida con la llave DNS vigente de la contraparte).
+ */
+export function receiptSigningPayload(receipt) {
+  const payload = clone(receipt);
+  delete payload.signatures;
+  payload.protocol = RECEIPT_PROTOCOL;
+  if (isPlainObject(payload.counterparty)) payload.counterparty = { ...payload.counterparty, key_fingerprint: null };
+  return payload;
+}
+
+export function signReceiptPayload(receipt, privateKeyPem) {
+  const bytes = Buffer.from(`${SIGN_RECEIPT_PREFIX}${canonicalStringify(receiptSigningPayload(receipt))}`, 'utf8');
+  return cryptoSign(null, bytes, createPrivateKey(privateKeyPem)).toString('base64url');
+}
+
+export function verifyReceiptSignature(receipt, publicKeyB64Url, signatureB64Url) {
+  try {
+    const bytes = Buffer.from(`${SIGN_RECEIPT_PREFIX}${canonicalStringify(receiptSigningPayload(receipt))}`, 'utf8');
+    return cryptoVerify(null, bytes, parsePublicKeyB64Url(publicKeyB64Url), Buffer.from(signatureB64Url, 'base64url'));
+  } catch {
+    return false;
+  }
+}
+
+/** Hash de cadena: SHA-256 (JCS) del recibo final sin signatures, protocol normalizado. */
+export function computeReceiptHash(receipt) {
+  const payload = clone(receipt);
+  delete payload.signatures;
+  payload.protocol = RECEIPT_PROTOCOL;
+  return `sha256:${createHash('sha256').update(canonicalStringify(payload), 'utf8').digest('hex')}`;
+}
+
+function validateParty(party, path, { fingerprintMayBeNull }, err, checkUnknownFields) {
+  if (!isPlainObject(party)) { err('PARTY_INVALID', `${path} debe ser un objeto { domain, key_fingerprint }`); return; }
+  checkUnknownFields(party, ['domain', 'key_fingerprint'], path);
+  if (typeof party.domain !== 'string' || !HOSTNAME_RE.test(party.domain)) err('PARTY_DOMAIN', `${path}.domain debe ser un hostname válido: ${JSON.stringify(party.domain)}`);
+  if (party.key_fingerprint === null && fingerprintMayBeNull) return;
+  if (typeof party.key_fingerprint !== 'string' || !SHA256_RE.test(party.key_fingerprint)) {
+    err('PARTY_FINGERPRINT', `${path}.key_fingerprint debe ser null (solo en solicitud) o sha256:<64 hex>`);
+  }
+}
+
+/** Validación estructural de HandshakeRequest/Receipt (additionalProperties: false). */
+export function validateReceiptStructure(receipt, { expect = 'receipt', at } = {}) {
+  const errors = [];
+  const warnings = [];
+  const err = (code, message) => errors.push({ code, message });
+  if (!isPlainObject(receipt)) return { valid: false, errors: [{ code: 'NOT_OBJECT', message: 'el recibo debe ser un objeto JSON' }], warnings };
+  const checkUnknownFields = (obj, allowed, path) => {
+    if (!isPlainObject(obj)) return;
+    for (const k of Object.keys(obj)) if (!allowed.includes(k)) err('UNKNOWN_FIELD', `${path}.${k} no está permitido (additionalProperties: false)`);
+  };
+  try {
+    const bytes = Buffer.byteLength(JSON.stringify(receipt), 'utf8');
+    if (bytes > MAX_RECEIPT_BYTES) err('RECEIPT_TOO_LARGE', `el recibo serializado supera ${MAX_RECEIPT_BYTES} bytes (recibidos: ${bytes})`);
+  } catch { /* no serializable: lo reportan las demás reglas */ }
+  checkUnknownFields(receipt, ['protocol', 'receipt_id', 'issued_at', 'initiator', 'counterparty', 'category', 'summary', 'public_disclosure', 'prev_receipt_hash', 'signatures'], '$');
+  const expectedProtocol = expect === 'request' ? REQUEST_PROTOCOL : RECEIPT_PROTOCOL;
+  if (receipt.protocol !== expectedProtocol) err('UNSUPPORTED_PROTOCOL', `protocol debe ser "${expectedProtocol}", recibido: ${JSON.stringify(receipt.protocol)}`);
+  if (typeof receipt.receipt_id !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(receipt.receipt_id)) err('RECEIPT_ID_INVALID', 'receipt_id debe ser un identificador de 8–128 caracteres [A-Za-z0-9._:-] (UUID v4 recomendado)');
+  if (!isValidUtcDateTime(receipt.issued_at)) {
+    err('ISSUED_AT_INVALID', `issued_at debe ser ISO-8601 UTC con Z: ${JSON.stringify(receipt.issued_at)}`);
+  } else {
+    const atMs = at === undefined ? Date.now() : at instanceof Date ? at.getTime() : Date.parse(at);
+    if (!Number.isNaN(atMs) && Date.parse(receipt.issued_at) > atMs + PUBLISHED_FUTURE_TOLERANCE_MS) {
+      err('ISSUED_IN_FUTURE', `issued_at (${receipt.issued_at}) está en el futuro (tolerancia ${PUBLISHED_FUTURE_TOLERANCE_MS / 60000} min)`);
+    }
+  }
+  validateParty(receipt.initiator, 'initiator', { fingerprintMayBeNull: false }, err, checkUnknownFields);
+  validateParty(receipt.counterparty, 'counterparty', { fingerprintMayBeNull: expect === 'request' }, err, checkUnknownFields);
+  if (typeof receipt.category !== 'string' || !RECEIPT_CATEGORIES.includes(receipt.category)) {
+    err('CATEGORY_INVALID', `category debe ser una de ${RECEIPT_CATEGORIES.join('|')}: ${JSON.stringify(receipt.category)}`);
+  }
+  if (!nonEmptyString(receipt.summary) || receipt.summary.length > MAX_SUMMARY_RECEIPT_CHARS) {
+    err('SUMMARY_INVALID', `summary debe ser un string no vacío de hasta ${MAX_SUMMARY_RECEIPT_CHARS} caracteres`);
+  }
+  if (typeof receipt.public_disclosure !== 'boolean') err('PUBLIC_DISCLOSURE_INVALID', 'public_disclosure debe ser boolean (true = publicación pública voluntaria)');
+  if (!(receipt.prev_receipt_hash === null || (typeof receipt.prev_receipt_hash === 'string' && SHA256_RE.test(receipt.prev_receipt_hash)))) {
+    err('PREV_HASH_INVALID', 'prev_receipt_hash debe ser null o sha256:<64 hex>');
+  }
+  for (const f of findForbiddenControlChars(receipt)) {
+    err('FORBIDDEN_CONTROL_CHARS', `${f.path} contiene caracteres prohibidos (anti prompt-injection)`);
+  }
+  for (const f of findPlaceholders(receipt)) {
+    err('DRAFT_PLACEHOLDER', `placeholder sin confirmar en ${f.path}: "${f.value}"`);
+  }
+  for (const f of findSuspectedPii(receipt)) {
+    warnings.push({ code: 'PII_SUSPECTED', message: `${f.path} podría contener ${f.kind}; el recibo puede publicarse (SPEC §12)` });
+  }
+  const sigs = isPlainObject(receipt.signatures) ? receipt.signatures : null;
+  if (!sigs) {
+    err('SIGNATURES_INVALID', 'signatures debe ser un objeto { initiator_sig, counterparty_sig }');
+  } else {
+    checkUnknownFields(sigs, ['initiator_sig', 'counterparty_sig'], 'signatures');
+    const sigOk = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{80,100}$/.test(s);
+    if (!sigOk(sigs.initiator_sig)) err('INITIATOR_SIG_INVALID', 'signatures.initiator_sig debe ser base64url de una firma Ed25519 (64 bytes)');
+    if (expect === 'receipt') {
+      if (!sigOk(sigs.counterparty_sig)) err('COUNTERPARTY_SIG_INVALID', 'signatures.counterparty_sig es obligatorio en un HandshakeReceipt (en la solicitud va null/ausente)');
+    } else if (!(sigs.counterparty_sig === null || sigs.counterparty_sig === undefined)) {
+      err('COUNTERPARTY_SIG_UNEXPECTED', 'una HandshakeRequest no lleva counterparty_sig (va null hasta la aceptación)');
+    }
+  }
+  return { valid: errors.length === 0, errors, warnings };
+}
+
+/** Payload compacto para enlaces `#accept=<base64url>` (JSON UTF-8 sin padding). */
+export function encodeAcceptPayload(request) {
+  return Buffer.from(JSON.stringify(request), 'utf8').toString('base64url');
+}
+
+export function decodeAcceptPayload(payload) {
+  if (typeof payload !== 'string' || payload.trim() === '') throw new Error('payload #accept vacío');
+  let s = payload.trim();
+  const marker = s.indexOf('#accept=');
+  if (marker >= 0) s = s.slice(marker + '#accept='.length);
+  else if (s.startsWith('#accept')) s = s.slice('#accept='.length);
+  s = s.split('&')[0].split('#')[0];
+  return JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+}
+
+/**
+ * Paso 1: crea una HandshakeRequest firmada por el iniciador.
+ * params: { initiatorDomain, counterpartyDomain, counterpartyKeyFingerprint?,
+ *   category, summary, publicDisclosure?, prevReceiptHash?, receiptId?, issuedAt? }
+ * Devuelve { request, acceptPayload, acceptUrl }.
+ */
+export function createHandshakeRequest(params, privateKeyPem) {
+  if (!isPlainObject(params)) throw new TypeError('createHandshakeRequest: params debe ser un objeto');
+  const initiatorDomain = normalizeHost(params.initiatorDomain);
+  const counterpartyDomain = normalizeHost(params.counterpartyDomain);
+  if (!initiatorDomain || !HOSTNAME_RE.test(initiatorDomain)) throw new TypeError(`createHandshakeRequest: initiatorDomain inválido: ${JSON.stringify(params.initiatorDomain)}`);
+  if (!counterpartyDomain || !HOSTNAME_RE.test(counterpartyDomain)) throw new TypeError(`createHandshakeRequest: counterpartyDomain inválido: ${JSON.stringify(params.counterpartyDomain)}`);
+  const counterpartyKeyFingerprint = params.counterpartyKeyFingerprint ?? null;
+  if (counterpartyKeyFingerprint !== null && !SHA256_RE.test(counterpartyKeyFingerprint)) throw new TypeError('createHandshakeRequest: counterpartyKeyFingerprint debe ser null o sha256:<64 hex>');
+  const prevReceiptHash = params.prevReceiptHash ?? null;
+  if (prevReceiptHash !== null && !SHA256_RE.test(prevReceiptHash)) throw new TypeError('createHandshakeRequest: prevReceiptHash debe ser null o sha256:<64 hex>');
+  const request = {
+    protocol: REQUEST_PROTOCOL,
+    receipt_id: params.receiptId ?? randomUUID(),
+    issued_at: params.issuedAt ?? `${new Date().toISOString().slice(0, 19)}Z`,
+    initiator: { domain: initiatorDomain, key_fingerprint: params.initiatorKeyFingerprint ?? keyFingerprintFromPrivatePem(privateKeyPem) },
+    counterparty: { domain: counterpartyDomain, key_fingerprint: counterpartyKeyFingerprint },
+    category: params.category,
+    summary: params.summary,
+    public_disclosure: params.publicDisclosure ?? true,
+    prev_receipt_hash: prevReceiptHash,
+    signatures: { initiator_sig: null, counterparty_sig: null },
+  };
+  request.signatures.initiator_sig = signReceiptPayload(request, privateKeyPem);
+  const check = validateReceiptStructure(request, { expect: 'request' });
+  if (!check.valid) throw new TypeError(`createHandshakeRequest: solicitud inválida (${check.errors.map((e) => `${e.code}: ${e.message}`).join('; ')})`);
+  const acceptPayload = encodeAcceptPayload(request);
+  return { request, acceptPayload, acceptUrl: `#accept=${acceptPayload}` };
+}
+
+async function partyPublicKeyCandidates(domain, overrideB64Url, options) {
+  if (typeof overrideB64Url === 'string' && overrideB64Url) return [overrideB64Url.replace(/^ed25519:/, '')];
+  const txts = await resolveDnsTxts(`_b2b-hm.${domain}`, options);
+  return txtPublicKeyCandidates(txts);
+}
+
+/**
+ * Paso 2: verifica initiator_sig contra el DNS del iniciador y co-firma.
+ * opciones: { dnsResolver, initiatorPublicKeyB64Url }.
+ * La co-firma exige confirmación humana en la capa de aplicación (MCP/web):
+ * esta función es la primitiva criptográfica; nunca se invoca sin ella.
+ */
+export async function acceptHandshakeRequest(request, counterpartyPrivateKeyPem, options = {}) {
+  if (!isPlainObject(request)) throw new TypeError('acceptHandshakeRequest: la solicitud debe ser un objeto');
+  const check = validateReceiptStructure(request, { expect: 'request' });
+  if (!check.valid) throw new Error(`acceptHandshakeRequest: solicitud inválida (${check.errors.map((e) => `${e.code}: ${e.message}`).join('; ')})`);
+  const candidates = await partyPublicKeyCandidates(request.initiator.domain, options.initiatorPublicKeyB64Url, options);
+  if (candidates.length === 0) throw new Error(`acceptHandshakeRequest: sin llave pública DNS para el iniciador (${request.initiator.domain}); usa options.initiatorPublicKeyB64Url o un dnsResolver`);
+  if (!candidates.some((pub) => verifyReceiptSignature(request, pub, request.signatures.initiator_sig))) {
+    throw new Error('acceptHandshakeRequest: initiator_sig no verifica contra la llave DNS del iniciador (solicitud suplantada o manipulada)');
+  }
+  const receipt = clone(request);
+  receipt.protocol = RECEIPT_PROTOCOL;
+  receipt.counterparty = { domain: request.counterparty.domain, key_fingerprint: keyFingerprintFromPrivatePem(counterpartyPrivateKeyPem) };
+  receipt.signatures = { initiator_sig: request.signatures.initiator_sig, counterparty_sig: signReceiptPayload(receipt, counterpartyPrivateKeyPem) };
+  const finalCheck = validateReceiptStructure(receipt, { expect: 'receipt' });
+  if (!finalCheck.valid) throw new Error(`acceptHandshakeRequest: recibo inválido tras co-firmar (${finalCheck.errors.map((e) => `${e.code}: ${e.message}`).join('; ')})`);
+  return receipt;
+}
+
+/**
+ * Verificación completa de un HandshakeReceipt (SPEC §12.2): estructura
+ * (additionalProperties:false), ambas firmas contra DNS TXT de cada parte
+ * (con rotación multi-TXT) y, si se entrega `chain`, la integridad de
+ * prev_receipt_hash. opciones: { dnsResolver, publicKeys:{initiator,counterparty}, chain, at }.
+ */
+export async function verifyReceipt(receipt, options = {}) {
+  const errors = [];
+  const warnings = [];
+  const err = (code, message) => errors.push({ code, message });
+  const structure = validateReceiptStructure(receipt, { expect: 'receipt', at: options.at });
+  errors.push(...structure.errors);
+  warnings.push(...structure.warnings);
+  if (!isPlainObject(receipt) || !isPlainObject(receipt.signatures)) return { valid: false, errors, warnings };
+  if (receipt.protocol === REQUEST_PROTOCOL) err('RECEIPT_INCOMPLETE', 'esto es una HandshakeRequest (sin co-firma): aún no es un recibo verificable');
+  const parties = [
+    ['initiator', receipt.initiator, receipt.signatures.initiator_sig, options.publicKeys?.initiator],
+    ['counterparty', receipt.counterparty, receipt.signatures.counterparty_sig, options.publicKeys?.counterparty],
+  ];
+  if (options.dns === false) {
+    warnings.push({ code: 'DNS_NOT_VERIFIED', message: 'firmas NO verificadas contra DNS (identidad NO autenticada); esto solo valida estructura y cadena' });
+  }
+  for (const [name, party, sig, override] of options.dns === false ? [] : parties) {
+    if (!isPlainObject(party) || typeof party.domain !== 'string') continue;
+    let candidates = [];
+    if (typeof override === 'string' && override) candidates = [override.replace(/^ed25519:/, '')];
+    else {
+      const txts = await resolveDnsTxts(`_b2b-hm.${party.domain}`, options);
+      if (txts === null) { err('DNS_LOOKUP_FAILED', `no se pudo resolver _b2b-hm.${party.domain}`); continue; }
+      candidates = txtPublicKeyCandidates(txts);
+    }
+    if (candidates.length === 0) { err('DNS_KEY_MISSING', `sin llave pública DNS para ${name} (_b2b-hm.${party.domain})`); continue; }
+    if (typeof sig !== 'string') continue;
+    const verifying = candidates.filter((pub) => verifyReceiptSignature(receipt, pub, sig));
+    if (verifying.length === 0) { err(name === 'initiator' ? 'INITIATOR_SIG_INVALID' : 'COUNTERPARTY_SIG_INVALID', `signatures.${name}_sig no verifica contra ninguna llave DNS de ${party.domain}`); continue; }
+    if (typeof party.key_fingerprint === 'string') {
+      const fps = verifying.map((pub) => keyFingerprintFromPublicKeyB64Url(pub));
+      if (!fps.includes(party.key_fingerprint)) err('FINGERPRINT_MISMATCH', `${name}.key_fingerprint no coincide con la llave DNS que verificó la firma de ${party.domain}`);
+    }
+  }
+  if (Array.isArray(options.chain)) {
+    if (receipt.prev_receipt_hash !== null && receipt.prev_receipt_hash !== undefined) {
+      const hashes = options.chain.filter(isPlainObject).map((r) => { try { return computeReceiptHash(r); } catch { return null; } });
+      if (!hashes.includes(receipt.prev_receipt_hash)) {
+        err('CHAIN_PREV_NOT_FOUND', 'prev_receipt_hash no corresponde a ningún recibo de la cadena entregada (cadena rota)');
+      }
+    }
+    const ids = options.chain.filter(isPlainObject).map((r) => r.receipt_id).filter((v) => typeof v === 'string');
+    if (new Set(ids).size !== ids.length) err('CHAIN_DUPLICATE_ID', 'la cadena contiene receipt_id duplicados');
+  }
+  return { valid: errors.length === 0, errors, warnings };
+}
+
+/**
+ * Métricas anti-Sybil sobre una lista publicada de recibos (SPEC §12.3).
+ * Nunca se confía en declared_count: todo se re-verifica contra DNS.
+ * unique_counterparties cuenta contrapartes distintas entre recibos
+ * verificados con public_disclosure=true.
+ */
+export async function auditHandshakes(receipts, options = {}) {
+  if (!Array.isArray(receipts)) throw new TypeError('auditHandshakes: receipts debe ser un arreglo');
+  let verified = 0;
+  let invalid = 0;
+  const counterparties = new Set();
+  for (const receipt of receipts) {
+    const res = await verifyReceipt(receipt, options);
+    if (res.valid) {
+      verified += 1;
+      if (receipt.public_disclosure === true) counterparties.add(receipt.counterparty.domain);
+    } else {
+      invalid += 1;
+    }
+  }
+  return {
+    total: receipts.length,
+    verified_count: verified,
+    invalid_count: invalid,
+    unique_counterparties: [...counterparties].sort(),
+    unique_counterparty_count: counterparties.size,
+  };
 }
